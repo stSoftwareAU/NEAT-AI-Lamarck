@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::tasks::TASK_GENERATOR_VERSION;
 
-/// neat-core tag this crate is built against. Must match `lamarck/Cargo.toml`
-/// (asserted by a test).
-pub const NEAT_CORE_TAG: &str = "v0.23.7";
+/// neat-core tag this crate is built against, read from `lamarck/Cargo.toml` by
+/// `build.rs` so the manifest pin is its only owner (the family sync moves the
+/// pin there and nowhere else).
+pub const NEAT_CORE_TAG: &str = env!("NEAT_CORE_TAG");
 
 /// Inclusive bounds on the step count of any arm.
 const STEP_RANGE: std::ops::RangeInclusive<u32> = 5..=20;
