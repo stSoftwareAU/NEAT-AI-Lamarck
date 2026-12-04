@@ -341,6 +341,28 @@ pub fn load_corpus(spec: &CorpusSpec) -> Result<(CreatureExport, Vec<f32>), Benc
     Ok((creature, packed))
 }
 
+/// Refuse any dimension above the creature's synapse count, naming each offender.
+pub fn check_dimensions_fit(
+    creature: &CreatureExport,
+    dimensions: &[usize],
+) -> Result<(), BenchError> {
+    let synapses = creature.synapses.len();
+    let offenders: Vec<usize> = dimensions
+        .iter()
+        .copied()
+        .filter(|&d| d > synapses)
+        .collect();
+    match offenders.as_slice() {
+        [] => Ok(()),
+        [one] => Err(BenchError::InvalidConfig(format!(
+            "dimension {one} exceeds the creature's {synapses} synapses"
+        ))),
+        many => Err(BenchError::InvalidConfig(format!(
+            "manifest dimensions {many:?} exceed the creature's {synapses} synapses"
+        ))),
+    }
+}
+
 /// Build a problem from a loaded corpus. Within the window of `T` records,
 /// screening is the first `screening_records`, held-out is the last
 /// `held_out_records`, and full is the window minus its held-out tail. Nothing
@@ -358,12 +380,7 @@ pub fn problem_from_corpus(
             "dimension {dimension} outside {MIN_DIMENSION}..={MAX_DIMENSION}"
         )));
     }
-    if dimension > creature.synapses.len() {
-        return Err(BenchError::InvalidConfig(format!(
-            "dimension {dimension} exceeds the creature's {} synapses",
-            creature.synapses.len()
-        )));
-    }
+    check_dimensions_fit(creature, &[dimension])?;
     let width = creature.input + creature.output;
     let total = packed.len() / width;
     let needed = spec.screening_records + spec.held_out_records;

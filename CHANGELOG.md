@@ -343,6 +343,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the synapse that actually moved, and retiring one role's axis no longer
   retires the other's. Untyped synapses keep the `weight:<from>-><to>` axis
   name; typed ones read `weight:<from>-><to>[<type>]`.
+- **Corpus weight-bench runs refuse oversized dimensions up front (Issue #266).**
+  `run_manifest` checks every manifest dimension against the corpus creature's
+  synapse count before building any problem, and names every dimension that
+  does not fit (`manifest dimensions [40, 100] exceed the creature's 36
+  synapses`). Previously the run spent every smaller dimension's arms first and
+  then stopped at the first oversized one.
 - **A PR whose base caught up to its earlier version bump is bumped again
   (Issue #286).** `scripts/bump-lamarck-version.sh` skipped whenever the branch
   held an earlier `chore: auto-increment versions for changed projects` commit.

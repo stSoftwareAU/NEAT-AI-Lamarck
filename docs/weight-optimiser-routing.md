@@ -265,6 +265,10 @@ window minus its held-out records. The window therefore needs at least N + M
 records. Nothing is calibrated, so no records are set aside for it. Seeds then
 vary only the arms' random streams. The router-era code instead split the
 window into calibration and validation halves and needed 2 x (N + M) records.
+A corpus arm run checks every manifest dimension against the creature's synapse
+count after loading the corpus and refuses, naming every dimension that does
+not fit, before any problem is built or any arm runs; the `--landscape`
+diagnosis instead records such a problem as a failed row.
 
 AMM reference (offline, opt-in; needs network once to fetch the pinned
 artefacts). Run the base bench first, then:
@@ -840,7 +844,8 @@ The router-era campaign (crate 0.1.46), whose code was removed, and its
 calibration are in neither total; their counts are in the router-era sections
 above. Also outside both totals are the method check (27 rows per AMM version), the
 `cargo test` fixtures and the development and smoke runs made while building
-the bench. Those were not logged, so their cost is **not counted**. All
+the bench. Those were not logged, so their cost is **not counted** (the
+4 December 2026 plumbing check's counts are given under Controls). All
 campaigns use validation seeds 1001 to 1012, and none tunes a parameter on
 them. The landscape tolerances were declared before its evidence run and were
 not changed afterwards (Finding 5).
@@ -868,6 +873,18 @@ GRQ checkouts. Test fixtures are not representative evidence. Representative
 coverage is **0 runs**; no private model/data versions have been selected and no
 representative manifest is frozen. Private inputs, their provenance manifests
 and results must remain outside this public checkout.
+
+A second search on 4 December 2026 again found no production model/corpus pair
+on this host: only the GRQ and NEAT-AI test creatures and a 16 KB GRQ training
+fixture. The representative command (`--creature`, `--training-data`,
+`--production-refine`) was run once as a plumbing check on a throwaway,
+non-representative creature (8 inputs, 16 tanh hidden neurons, 144 synapses)
+and 1,200 generated records: 324 of 324 runs completed (0 failed), 813,208 loss
+evaluations and 66,922 statistics record passes (66,814 network), in 111 s on a
+shared host. It is not evidence and its outputs are not committed. An earlier
+attempt on a 36-synapse creature ran every D=20 arm and then stopped at D=40,
+which is why a corpus arm run now checks every dimension against the creature's
+synapses before any arm runs.
 
 A corpus run records `corpusFingerprint` (creature-file and loaded-record
 hashes) in its results, so the model and records it used can be checked

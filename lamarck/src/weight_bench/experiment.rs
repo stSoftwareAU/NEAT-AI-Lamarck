@@ -16,7 +16,7 @@ use super::objective::{BenchError, BudgetedObjective, StatisticsCost, WeightObje
 use super::stats::{bootstrap_ci_mean, mean, median};
 use super::suite::{
     CorpusSpec, Family, MAX_DIMENSION, MIN_DIMENSION, Problem, ProblemSpec, build_problem,
-    is_extrapolation, load_corpus, problem_from_corpus,
+    check_dimensions_fit, is_extrapolation, load_corpus, problem_from_corpus,
 };
 
 /// Budget multiples (of the dimension) the experiment may use.
@@ -495,6 +495,9 @@ fn validation_phase(
     m: &Manifest,
 ) -> Result<(Vec<RunRow>, usize, Option<CorpusFingerprint>), BenchError> {
     let corpus = load_manifest_corpus(m)?;
+    if let Some((_, (creature, _))) = &corpus {
+        check_dimensions_fit(creature, &m.dimensions)?;
+    }
     let fingerprint = fingerprint(&corpus)?;
     let mut rows = Vec::new();
     let mut preparation = 0;
