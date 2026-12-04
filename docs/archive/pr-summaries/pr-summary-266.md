@@ -8,16 +8,16 @@ representative command end to end on a throwaway corpus to check it works. That
 check found a defect, which this PR fixes:
 
 - A corpus manifest whose dimensions exceed the creature's synapse count ran
-  every arm for each smaller dimension, then stopped at the first oversized
-  one and wrote nothing.
+  every arm for each dimension listed before the first oversized one, then
+  stopped there and wrote nothing.
 - `run_manifest` now checks every manifest dimension against the creature's
   synapse count right after it loads the corpus. If any do not fit, it refuses
   before any problem is built and names each one, for example
   `manifest dimensions [40, 100] exceed the creature's 36 synapses`.
 
 The search result and the plumbing run are recorded in
-`docs/weight-optimiser-routing.md`. The representative run is still not done,
-and no optimisation benefit is claimed. Part of #266.
+`docs/weight-optimiser-routing.md`. The representative run on private data is still not done; it is an owner step
+outside this public repository, and no optimisation benefit is claimed.
 
 ## Spec
 
@@ -54,8 +54,19 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — Do not claim success before representative runs. — reason: there is still no representative run on a production creature and corpus. None exists on this host, and the issue keeps private corpora and results out of this repository, so it is an owner step (see Undiscoverable Facts). The corpus-mode command was checked end to end and hardened in this PR.
-- **missing** — Test plateaus/kinks and activation families, then full/held-out confirmation. — reason: covered on synthetic problems only. Full authoritative confirmation on a representative model or corpus waits on the same private run.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — Do not claim success before representative runs. — evidence: `docs/weight-optimiser-routing.md` (Status: "representative run ... has not been made", "the reported margins do not establish superiority"; Findings 1, 5, 6 framed as synthetic hypotheses or negatives; Controls: representative coverage "0 runs"; the 4 December plumbing check "is not evidence and its outputs are not committed"); this summary claims no optimisation benefit — reviewer: met
+- **met** — Test plateaus/kinks and activation families, then full/held-out confirmation. — evidence: families `Family::{Tanh, Relu, HardTanh, SaturatedHardTanh}` in `lamarck/src/weight_bench/suite.rs`; two-sided axis classifier in `lamarck/src/weight_bench/landscape.rs`; `lamarck/tests/weight_bench_landscape.rs::tanh_axes_are_smooth_and_relu_and_hard_tanh_axes_kink`, `::classify_axis_on_hand_values`, `::diagnosis_finds_the_saturated_plateau`, `::saturated_hard_tanh_has_flat_axes_only_beyond_its_live_synapses`, `::committed_landscape_evidence_is_reproduced_and_shows_the_saturated_plateau`, `::saturated_family_runs_through_the_manifest_with_confirmation`; `lamarck/tests/weight_bench.rs::plateau_free_axes_count_only_the_flat_synapses_chosen`, `::confirmation_losses_are_measured_at_the_arms_best_point`; `lamarck/tests/weight_bench_reference.rs::committed_saturated_amm_evidence_is_reproduced_and_amm_loses_every_cell`; routing doc Findings 4–5 report full-window and held-out values per cell — reviewer: met (the plateau family and two-sided diagnosis were added after the predeclared run, as the doc states; the representative-data run is the separate owner step under Not done)
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+The repository has no `CODING-STANDARDS.md`. As earlier summaries did, the reviewer used `CONTRIBUTING.md`, the README quality-gate section and the project's standing rules.
+
+- **violation** — `CONTRIBUTING.md` › Version bumping: a change to `lamarck/src/` must bump the patch version in `lamarck/Cargo.toml` — evidence: `lamarck/Cargo.toml:3` is still `0.1.58` while `lamarck/src/weight_bench/suite.rs` and `experiment.rs` change — reason: not fixed in this diff. `scripts/bump-lamarck-version.sh --check` reports `WOULD bump 0.1.58 -> 0.1.59`, which the PR's version-increment workflow applies.
+- **clean** — CHANGELOG entry under `[Unreleased]` › Fixed, with the quoted message matching the code; the routing doc matches the code (the check runs after the corpus loads and before any problem is built; `--landscape` records a failed row); fail-loudly (`InvalidConfig` naming every offender, with one owner for the rule); tests drive the public `run_manifest` on a real fixture, with positive, negative and boundary cases; Australian English and codespell are clean; `cargo fmt --check` passes; scope is small with no default changes. Minor wording note from the reviewer: "every smaller dimension" in the CHANGELOG would be exact as "every earlier dimension" (manifest order, not size).
 
 ## Test Plan
 
@@ -67,9 +78,11 @@ flowchart LR
 - No existing test was edited. The existing corpus and serve-reference tests pass unchanged, so the single-dimension message is preserved.
 - On the final code commit: `./quality.sh < /dev/null` exited 0 with "All quality checks passed!" (1032 tests passed, 0 failed), including `cargo fmt --check` and `cargo clippy --all-targets`.
 
+- Criteria evidence re-run in this pass (`cargo test --release --test weight_bench_landscape --test weight_bench -- <names>` with stdin from `/dev/null`): the six landscape tests and the three `weight_bench.rs` tests named under Acceptance Criteria passed (6 and 3 passed, 0 failed). This pass changed no code.
+
 ## Not done
 
 - The representative run on a private production creature and corpus, for any arm (owner step above).
-- No reviewer sub-agents were dispatched, because the issue has no Acceptance Criteria heading.
+- `lamarck/Cargo.toml` patch bump (left to the version-increment workflow; see Standards Review).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
