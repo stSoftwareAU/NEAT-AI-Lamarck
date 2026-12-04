@@ -468,6 +468,37 @@ fn corpus_manifest_runs_within_budget() {
     }
 }
 
+/// A corpus manifest with dimensions the creature cannot support is refused
+/// up front, naming every dimension that does not fit, before any arm runs.
+#[test]
+fn corpus_run_refuses_every_oversized_dimension_before_any_arm_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = corpus_spec(dir.path(), 128, 96);
+    let (creature, _) = load_corpus(&spec).unwrap();
+    assert_eq!(creature.synapses.len(), 36);
+    let mut m = corpus_manifest(spec);
+    m.dimensions = vec![20, 40, 100];
+    assert_eq!(
+        run_manifest(&m).unwrap_err(),
+        BenchError::InvalidConfig(
+            "manifest dimensions [40, 100] exceed the creature's 36 synapses".to_string()
+        )
+    );
+    m.dimensions = vec![20, 40];
+    assert_eq!(
+        run_manifest(&m).unwrap_err(),
+        BenchError::InvalidConfig("dimension 40 exceeds the creature's 36 synapses".to_string())
+    );
+    // Boundary: a dimension equal to the synapse count is allowed.
+    m.dimensions = vec![20, 36];
+    let results = run_manifest(&m).unwrap();
+    assert_eq!(results.coverage.failed_runs, 0);
+    assert_eq!(
+        results.coverage.planned_runs,
+        results.coverage.completed_runs
+    );
+}
+
 #[test]
 fn landscape_diagnoses_a_corpus_manifest() {
     let dir = tempfile::tempdir().unwrap();
