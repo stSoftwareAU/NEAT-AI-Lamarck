@@ -78,7 +78,7 @@ The repository has no `CODING-STANDARDS.md`. As earlier summaries did, the revie
 - No existing test was edited. The existing corpus and serve-reference tests pass unchanged, so the single-dimension message is preserved.
 - On the final code commit: `./quality.sh < /dev/null` exited 0 with "All quality checks passed!" (1032 tests passed, 0 failed), including `cargo fmt --check` and `cargo clippy --all-targets`.
 
-- Criteria evidence re-run in this pass (`cargo test --release --test weight_bench_landscape --test weight_bench -- <names>` with stdin from `/dev/null`): the six landscape tests and the three `weight_bench.rs` tests named under Acceptance Criteria passed (6 and 3 passed, 0 failed). This pass changed no code.
+- Criteria evidence re-run in this pass (`cargo test --release --test weight_bench_landscape --test weight_bench -- <names>` with stdin from `/dev/null`): the six `weight_bench_landscape.rs` tests and the two `weight_bench.rs` tests named under Acceptance Criteria passed, as did `corpus_run_refuses_every_oversized_dimension_before_any_arm_runs` (6 and 3 passed, 0 failed). `weight_bench_reference.rs::committed_saturated_amm_evidence_is_reproduced_and_amm_loses_every_cell` was not re-run in this pass. This pass changed no code.
 
 ## Not done
 
