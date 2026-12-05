@@ -161,15 +161,16 @@ fi
 # `contents/<path>` API reference, or a `KEY: …` declaration (the `env:` list
 # the fetch loop walks).
 fetch_target_declared() {
-  grep -E 'contents/|^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*:' "$BODY" | grep -q "$1"
+  grep -q "$1" < <(grep -E 'contents/|^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*:' "$BODY")
 }
 
 if has 'stSoftwareAU/NEAT-AI-core' && has '(^|[^A-Za-z])Develop' \
   && fetch_target_declared 'scripts/runlib\.sh' \
-  && fetch_target_declared 'scripts/family-pins\.sh'; then
-  ok "fetches scripts/runlib.sh and scripts/family-pins.sh from stSoftwareAU/NEAT-AI-core Develop"
+  && fetch_target_declared 'scripts/family-pins\.sh' \
+  && fetch_target_declared 'scripts/cargo-build-cleanup\.sh'; then
+  ok "fetches all canonical scripts including cargo-build-cleanup.sh from stSoftwareAU/NEAT-AI-core Develop"
 else
-  fail "the canonical source is not fully named — the job must fetch both scripts/runlib.sh and scripts/family-pins.sh from stSoftwareAU/NEAT-AI-core Develop"
+  fail "the canonical source is not fully named — the job must fetch scripts/runlib.sh, scripts/family-pins.sh and scripts/cargo-build-cleanup.sh from stSoftwareAU/NEAT-AI-core Develop"
 fi
 
 # 9. A *fetch* error specifically must fail the job. Asking only for some
@@ -221,7 +222,7 @@ pushing_step_is_guarded() {
 verdicts="$(pushing_step_is_guarded)"
 if [[ -z "$verdicts" ]]; then
   fail "no step pushes to origin — the refreshed copy would never reach the PR branch"
-elif printf '%s\n' "$verdicts" | grep -q 'unguarded'; then
+elif grep -q 'unguarded' <<<"$verdicts"; then
   fail "the step that pushes has no 'if: steps.*.outputs.*' change-detection guard — every PR would get an empty commit"
 else
   ok "the pushing step is conditional on change-detection output (idempotent guard)"
@@ -313,7 +314,7 @@ pin_step_builds() {
 build_verdicts="$(pin_step_builds)"
 if [[ -z "$build_verdicts" ]]; then
   fail "no step moves the pin — nothing to build (see the family-pins.sh rule above)"
-elif printf '%s\n' "$build_verdicts" | grep -q 'unbuilt'; then
+elif grep -q 'unbuilt' <<<"$build_verdicts"; then
   fail "the step that moves the pin does not build it — a breaking neat-core release would land on the branch with CI already green"
 else
   ok "the step that moves the pin compiles and tests it"

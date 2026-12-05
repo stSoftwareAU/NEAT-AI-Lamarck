@@ -69,7 +69,7 @@ jobs:
       PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
       CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
       CANONICAL_REF: Develop
-      CANONICAL_PATHS: "scripts/runlib.sh scripts/family-pins.sh"
+      CANONICAL_PATHS: "scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh"
       PINNED_PATHS: "lamarck/Cargo.toml Cargo.lock"
 
     steps:
@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           # Local replays of this step run without the job's `env:`; the
           # fallback must equal CANONICAL_PATHS (check-family-sync-workflow.sh).
-          gate_paths="${CANONICAL_PATHS:-scripts/runlib.sh scripts/family-pins.sh}"
+          gate_paths="${CANONICAL_PATHS:-scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh}"
           # shellcheck disable=SC2086  # a space-separated path list, on purpose
           shellcheck --severity=warning -s bash $gate_paths
           ./scripts/test-runlib.sh </dev/null

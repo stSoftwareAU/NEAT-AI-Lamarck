@@ -193,7 +193,7 @@ assert_exit "missing sync commit subject → fail" 1 "$CHECK" "$NO_SUBJECT"
 # `./scripts/family-pins.sh`, so a rule that merely greps the whole file for
 # the name would be satisfied by the copy it never refreshes.
 NO_FAMILY_PINS="$TMP_DIR/no-family-pins.yml"
-sed -E 's|CANONICAL_PATHS: "scripts/runlib.sh scripts/family-pins.sh"|CANONICAL_PATHS: "scripts/runlib.sh"|' \
+sed -E 's|CANONICAL_PATHS: "scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh"|CANONICAL_PATHS: "scripts/runlib.sh"|' \
   "$WORKFLOW" >"$NO_FAMILY_PINS"
 assert_exit "family-pins.sh never fetched → fail" 1 "$CHECK" "$NO_FAMILY_PINS"
 

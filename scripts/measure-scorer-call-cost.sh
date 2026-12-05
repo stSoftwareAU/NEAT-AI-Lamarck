@@ -12,6 +12,11 @@
 # of the result (docs/followup-economics.md load caveat).
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$REPO_ROOT" ]]; then
+  exec bash "$REPO_ROOT/scripts/cargo-build-cleanup.sh" "$REPO_ROOT" -- bash "$REPO_ROOT/scripts/measure-scorer-call-cost.sh" "$@"
+fi
+
 if [[ $# -lt 3 ]]; then
   echo "usage: measure-scorer-call-cost.sh CREATURE TRAINING_DATA SCORER [OUT_DIR]" >&2
   exit 1
@@ -63,7 +68,7 @@ for rate in "${rate_list[@]}"; do
     echo "# loadBefore: $load_before"
     echo "# startedUtc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } >"$log"
-  ./target/release/examples/scorer_call_cost_bench \
+  "${CARGO_TARGET_DIR}/release/examples/scorer_call_cost_bench" \
     "$CREATURE" "$TRAINING_DATA" "$SCORER" "$SIZES" "$rate" "$REPEATS" \
     >>"$log" 2>>"$log" </dev/null
   load_after="$(load_now)"

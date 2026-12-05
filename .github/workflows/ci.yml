@@ -242,6 +242,9 @@ jobs:
       - name: Check scripts/runlib.sh already-installed contract
         run: ./scripts/test-runlib.sh
 
+      - name: Check owned Rust build cleanup
+        run: ./scripts/test-build-cleanup.sh
+
       - name: Check the scripts/family-pins.sh contract (Issue #235)
         run: ./scripts/test-family-pins.sh
 
