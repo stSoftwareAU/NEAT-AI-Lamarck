@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Reclaim owned Rust build output after install, quality and scripted build runs,
+  while retaining shared targets and installed executables.
+
 ### Added
 
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**

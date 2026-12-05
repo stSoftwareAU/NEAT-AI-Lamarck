@@ -9,14 +9,9 @@ fi
 
 JOURNAL="$1"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="${ROOT}/target/release/neat_ai_lamarck"
-if [[ ! -x "${BIN}" ]]; then
-  BIN="${ROOT}/target/debug/neat_ai_lamarck"
-fi
-if [[ ! -x "${BIN}" ]]; then
-  echo "Building neat_ai_lamarck..."
-  (cd "${ROOT}" && cargo build -q -p neat_ai_lamarck)
-  BIN="${ROOT}/target/debug/neat_ai_lamarck"
+BIN="${LAMARCK_BIN:-}"
+if [[ -z "$BIN" ]]; then
+  BIN="$(cd "$ROOT" && ./scripts/runlib.sh)"
 fi
 
 exec "${BIN}" report "${JOURNAL}"

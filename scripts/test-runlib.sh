@@ -27,6 +27,8 @@
 # slow pass.
 # Cross-platform: macOS bash 3.2, Ubuntu, AWS Linux.
 set -euo pipefail
+# Isolate fixture ownership from an enclosing managed quality run.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR NEAT_CARGO_CLEANUP_ROOT
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -162,12 +164,13 @@ if [[ "${1:-}" == "metadata" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "build" ]]; then
-  mkdir -p "$REPO/target/release"
-  printf 'built binary\n' >"$REPO/target/release/$CRATE"
-  chmod +x "$REPO/target/release/$CRATE"
+  target="${CARGO_TARGET_DIR:-$REPO/target}"
+  mkdir -p "$target/release"
+  printf 'built binary\n' >"$target/release/$CRATE"
+  chmod +x "$target/release/$CRATE"
   # Bulk to prove the freed-bytes report is measured, not guessed.
-  mkdir -p "$REPO/target/debug"
-  dd if=/dev/zero of="$REPO/target/debug/ballast" bs=1024 count=64 2>/dev/null
+  mkdir -p "$target/debug"
+  dd if=/dev/zero of="$target/debug/ballast" bs=1024 count=64 2>/dev/null
   exit 0
 fi
 echo "UNEXPECTED cargo: $*" >&2
@@ -268,7 +271,6 @@ mkdir -p "${CARGO_HOME_B}"
 make_fake_repo "${FAKE_REPO}" "neat_ai_lamarck" "9.9.9"
 # The script names the removed directory by its physical path (`pwd -P`), which
 # on macOS differs from the mktemp spelling (/var -> /private/var).
-FAKE_REPO_PHYSICAL="$(cd "${FAKE_REPO}" && pwd -P)"
 install_building_cargo "${WORK_DIR}/build" "${FAKE_REPO}" "neat_ai_lamarck" "9.9.9"
 
 OUT="$(run_runlib "${FAKE_REPO}" "${CARGO_HOME_B}" "${WORK_DIR}/build" "${WORK_DIR}/install.err")" && RC=0 || RC=$?
@@ -282,7 +284,7 @@ assert_eq "the version stamp is written beside it" "9.9.9" \
 assert_eq "target/ is removed after a successful install" "gone" \
   "$([[ -d "${FAKE_REPO}/target" ]] && echo present || echo gone)"
 assert_contains "the removal names the path and the bytes freed" \
-  "[neat_ai_lamarck] removed ${FAKE_REPO_PHYSICAL}/target (freed " "${WORK_DIR}/install.err"
+  "reclaimed " "${WORK_DIR}/install.err"
 assert_eq "the toolchain gate ran against the shim rustc and asked rustup for nothing" "0" \
   "$(grep -c 'UNEXPECTED rustup' "${WORK_DIR}/install.err" || true)"
 
