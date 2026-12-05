@@ -6,9 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Reclaim owned Rust build output after install, quality and scripted build runs,
-  while retaining shared targets and installed executables.
-
 ### Added
 
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**
@@ -232,6 +229,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   0.17.0 so the breaking-bump gate can pass and this install script can land.
 
 ### Changed
+
+- Reclaim owned Rust build output after install, quality and scripted build runs,
+  while retaining shared targets and installed executables.
+
+- Pin the shared core to released v0.30.2 for the family compaction migration.
+  Graph rewrites remain owned by core; this consumer adds no compaction rules.
 
 - **The landscape diagnosis now accepts a corpus manifest, so it can run on a
   representative problem (Issue #266).** `weight_bench::landscape::diagnose_manifest`
