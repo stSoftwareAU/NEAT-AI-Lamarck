@@ -230,6 +230,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Pin the shared core to released v0.30.2 for the family compaction migration.
+  Graph rewrites remain owned by core; this consumer adds no compaction rules.
+
 - **The landscape diagnosis now accepts a corpus manifest, so it can run on a
   representative problem (Issue #266).** `weight_bench::landscape::diagnose_manifest`
   (crate 0.1.54) no longer refuses a manifest with `corpus` set. It builds each
