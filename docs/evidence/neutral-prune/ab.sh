@@ -5,13 +5,20 @@ L=$1; S=$2; W=$3; BUDGET=$4; shift 4
 export NEAT_SCORER_GPU=off
 cd "$W"
 for seed in "$@"; do
+  pids=()
   for arm in off on; do
     flag=(); [ "$arm" = on ] && flag=(--neutral-prune)
     "$L" creature.json data --scorer "$S" --output-dir "runs/s$seed-$arm" \
       --timeout-seconds "$BUDGET" --candidates 24 --seed "$seed" "${flag[@]}" \
       < /dev/null > "runs/s$seed-$arm.log" 2>&1 &
+    pids+=("$!")
   done
-  wait
+  for pid in "${pids[@]}"; do
+    if ! wait "$pid"; then
+      echo "seed $seed: a Lamarck arm failed; pair is invalid (see runs/s$seed-*.log)" >&2
+      exit 1
+    fi
+  done
   for arm in off on; do
     printf 's%s %s ' "$seed" "$arm"
     "$S" --gpu off "runs/s$seed-$arm/best.json" data | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["score"], d["error"], d["synapseCount"])'

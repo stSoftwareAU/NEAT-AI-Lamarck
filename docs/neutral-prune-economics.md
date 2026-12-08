@@ -17,8 +17,9 @@ The A/B failed, so the code was removed. This document is the record.
 control in only 4. The mean paired difference was **−0.00049 full-corpus score
 per 120 s run (≈ −0.015 score per hour)**. The per-seed spread (−0.0046 to
 +0.0033) is far larger than the arm's own contribution. That contribution is the
-`neutral_prune` strategy's credited gain in `report`: only +0.00010 to +0.00026
-per run, from 2–10 wins out of ~260–360 candidate slots. The arm also did not
+`neutral_prune` strategy's credited gain in `report`: 0 to +0.00026 per run,
+from 0–10 wins. Seeds 1–5 ran 257–358 `neutral_prune` candidates each; the
+more heavily loaded seeds 6–10 ran only 29–54. The arm also did not
 make the result smaller. Final synapse counts were not consistently lower in the
 `on` arm.
 
@@ -58,11 +59,15 @@ part-way through that pair, so the pair is invalid.
   - The corpus has 24 000 records over 4 files, with 10 inputs and 1 output.
     Each target is a smooth sum of six `tanh` projections plus Gaussian noise.
   - The incumbent is a sparse 24-hidden-neuron `TANH` creature with 171 synapses
-    and random weights, scoring 0.64434. It carries the redundant edges an
-    evolved creature does.
+    and random weights, scoring 0.64434. The runs therefore train it largely
+    from scratch, up to about 0.96–0.98. That is not the converged, evolved
+    incumbent the hypothesis is about.
 - **Reproduce:** run [`ab.sh`](evidence/neutral-prune/ab.sh)
-  `<lamarck> <rust_scorer> <workdir> 120 <seeds…>`. Raw numbers are in
-  [`results.log`](evidence/neutral-prune/results.log).
+  `<lamarck> <rust_scorer> <workdir> 120 <seeds…>`. The `<lamarck>` binary
+  must be built from commit `11204dd`, because `--neutral-prune` no longer
+  exists on `Develop`. Raw scores are in
+  [`results.log`](evidence/neutral-prune/results.log), and the per-run
+  strategy figures are in [`strategy.log`](evidence/neutral-prune/strategy.log).
 
 ## Caveat
 

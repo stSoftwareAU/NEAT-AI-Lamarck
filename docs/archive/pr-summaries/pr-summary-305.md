@@ -7,6 +7,8 @@ with raw evidence and reproduction scripts in `docs/evidence/neutral-prune/`.
 The net code change against `Develop` is zero. The implementation remains on
 this branch at commit `11204dd` (`lamarck/src/neutral_prune.rs`).
 
+Part of #305
+
 ## Spec
 
 ### Intent and Rationale
@@ -34,8 +36,8 @@ this branch at commit `11204dd` (`lamarck/src/neutral_prune.rs`).
   `rust_scorer --gpu off` on the full corpus.
 - **Result:** 9 valid pairs. `on` won only 4. The mean was −0.00049 score per
   run (≈ −0.015 score/hour), against a per-seed spread of −0.0046 to +0.0033.
-  The strategy's own credited gain was only +0.0001 to +0.00026 per run, and
-  final synapse counts were not consistently lower. This is not a repeatable
+  The strategy's own credited gain was 0 to +0.00026 per run, from 0–10 wins
+  (`strategy.log`), and final synapse counts were not consistently lower. This is not a repeatable
   positive gain, so the code was removed.
 
 ### Undiscoverable Facts
@@ -52,9 +54,26 @@ this branch at commit `11204dd` (`lamarck/src/neutral_prune.rs`).
 
 ## Evidence
 
-Backend experiment only, with no UI files. Raw per-seed numbers are in
-`docs/evidence/neutral-prune/results.log`. To reproduce, run
-`docs/evidence/neutral-prune/ab.sh <lamarck> <rust_scorer> <workdir> 120 <seeds…>`.
+Backend experiment only, with no UI files.
+
+- **Raw scores:** per-seed final scores are in
+  `docs/evidence/neutral-prune/results.log`.
+- **Strategy figures:** per-run `neutral_prune` wins, candidates and credited
+  gain (from `neat_ai_lamarck report`) are in
+  `docs/evidence/neutral-prune/strategy.log`.
+- **Reproduce:** run
+  `docs/evidence/neutral-prune/ab.sh <lamarck> <rust_scorer> <workdir> 120 <seeds…>`
+  with a `<lamarck>` built from `11204dd`. After the runs, `ab.sh` was changed
+  to abort on a failed arm (seed 8's failure had been caught by hand).
+- **Docs:** I read README "Open questions" and "Outstanding work". I added a
+  one-paragraph pointer at the end of the open-questions section, plus a new
+  `docs/neutral-prune-economics.md`, a CHANGELOG `[Unreleased]` entry and
+  `docs/evidence/neutral-prune/{gen.py,ab.sh,results.log,strategy.log}`.
+- **Cited issues:**
+  - #305: Experiment: opportunistically prune a synapse after a scored
+    substantial weight change leaves error unchanged.
+  - NEAT-AI-core #908: Rust compaction must never create zero-weight synapses;
+    eliminate all placeholder constructors and obsolete tests.
 
 ```mermaid
 flowchart LR
@@ -73,7 +92,7 @@ flowchart LR
 - **met** — Detect a neutral single-edge change from already-scored results (both directions, exclusions, mirrors, no scan) — evidence: `lamarck/src/neutral_prune.rs` at `11204dd` — reviewer: met — reason: implemented and tested, then removed under the failure rule
 - **met** — Nominate once per incumbent within budget; source mean from native stats, never guessed; core `prune_synapse` with mean compensation; declines; acceptance gates kept — evidence: `lamarck/src/neutral_prune.rs`, `lamarck/src/run.rs` at `11204dd` — reviewer: met — reason: implemented and tested, then removed under the failure rule
 - **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results.log` — reviewer: partial — reason: 9 valid paired runs (120 s, same incumbent/data/seed, real scorer), but the incumbent is a synthetic random-weight net trained from scratch rather than a converged production incumbent, with short runs and mixed load across seed groups
-- **partial** — Log neutral hints, dedup, attempts, improvements, error/complexity deltas, marginal cost; charge follow-ups to budget — evidence: `docs/evidence/neutral-prune/results.log` — reviewer: partial — reason: the arm journalled these, but the committed evidence keeps only per-run score/error/synapses, not the journals
+- **partial** — Log neutral hints, dedup, attempts, improvements, error/complexity deltas, marginal cost; charge follow-ups to budget — evidence: `docs/evidence/neutral-prune/results.log`, `docs/evidence/neutral-prune/strategy.log` — reviewer: partial — reason: the arm journalled these, but the committed evidence keeps only per-run score/error/synapses and strategy wins/candidates/gain, not the hint/dedup/decline journals
 - **met** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, net-zero source diff vs Develop — reviewer: met — reason: 4/9 pairs won, mean −0.015 score/h; result recorded and code removed (resting on the partial A/B above)
 - **met** — Synthetic regressions: useful nonzero source mean; necessary synapse not pruned — evidence: `neutral_material_perturbation_hints_and_folds_mean_into_bias`, `necessary_edge_is_not_hinted` at `11204dd` — reviewer: met — reason: removed with the code
 - **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py` — reviewer: met — reason: GRQ mention the reviewer flagged was removed from the new doc
@@ -82,7 +101,14 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- Standards reviewer sub-agent was dispatched over this diff but had not returned before the session deadline; no verdict is recorded here.
+- **violation** — PR summary missing `Part of #305` with partial criteria — evidence: `docs/archive/pr-summaries/pr-summary-305.md:3` — reason: fixed in this diff
+- **violation** — PR summary Evidence must list cited issues with titles and the doc sections read/updated — evidence: `docs/archive/pr-summaries/pr-summary-305.md` Evidence — reason: fixed in this diff
+- **violation** — Test-plan result reported without its outcome — evidence: `docs/archive/pr-summaries/pr-summary-305.md` Test Plan — reason: fixed in this diff
+- **violation** — Doc claims (per-run strategy wins/gain) not backed by committed evidence — evidence: `docs/neutral-prune-economics.md:19-23` — reason: fixed in this diff (`strategy.log` added; figures corrected to 0–10 wins, 0 to +0.00026)
+- **violation** — Never Fail Silently: bare `wait` ignored a failed arm — evidence: `docs/evidence/neutral-prune/ab.sh:14` — reason: fixed in this diff
+- **violation** — Insert location: README note split the open-questions list from its answer — evidence: `README.md:2048` — reason: fixed in this diff (moved after the answer paragraph)
+- **violation** — Commit messages: `d04bbbc` and `11204dd` lack a #305 reference, and worker commits lack the run-id trailer — evidence: `git log origin/Develop..HEAD` — reason: not fixed; history is not rewritten here, and the PR is expected to be squash-merged
+- **clean** — Australian spelling, no version bump needed (no source change), CHANGELOG under [Unreleased], markdownlint, shellcheck, no secrets, core #908 citation, Spec bullet limits, Mermaid present, doc numbers match `results.log`, new doc linked, public synthetic fixtures only
 
 ## Test Plan
 
@@ -92,4 +118,4 @@ flowchart LR
   `11204dd` (`lamarck/src/neutral_prune.rs`, plus
   `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` in
   `run.rs`). Those tests left with the code.
-- `./quality.sh < /dev/null`: the first run failed only on `architecture_pointer::no_top_level_doc_is_orphaned` (new doc unlinked); fixed by linking it from README, and that test now passes. The worker re-runs the full gate.
+- `./quality.sh < /dev/null`: the first run failed only on `architecture_pointer::no_top_level_doc_is_orphaned` because the new doc was unlinked. After linking it from the README, a full re-run passed ("All quality checks passed!"). That re-run covered every change except this summary file, which was edited after it started.

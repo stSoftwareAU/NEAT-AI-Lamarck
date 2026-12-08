@@ -2034,10 +2034,6 @@ The open experimental questions the journal is designed to answer:
 7. As the incumbent improves, how quickly does the hit rate fall?
 8. Given the 45-minute useful-life constraint, how much analysis is economically justified before trying another candidate batch?
 
-The opt-in neutral-synapse pruning arm (#305) failed its paired A/B and was
-removed; the negative result is in
-[`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
-
 Questions 1–3 and 8 have a first single-seed answer. The follow-up campaign
 for #75 — an output-focus slice, a backprop step A/B and a batch-size A/B,
 118 further experiments — is written up in
@@ -2048,6 +2044,10 @@ lift that ceiling — their paired benchmark is still to run), and `backprop` fa
 step cap rather than on its learning rate. Questions 4–7 need the arms wired up by
 [#96](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/96) and still to be
 run under [#98](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/98).
+
+The opt-in neutral-synapse pruning arm (#305) failed its paired A/B and was
+removed; the negative result is in
+[`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
 
 ## Outstanding work
 
