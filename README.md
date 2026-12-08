@@ -1108,8 +1108,8 @@ incumbent. The pruned creature comes from neat-core's `prune_synapse`, with the
 measured source mean as compensation (no local rewrite). The nomination is
 declined, and the incumbent kept unchanged, when the core reports an
 uncompensated target (aggregate or `IF`), when the result carries more
-zero-weight synapses than the incumbent (no fabricated zeros, NEAT-AI-core
-#908), or when the creature fails validation.
+zero-weight synapses than the incumbent (no fabricated zeros, see
+NEAT-AI-core #908), or when the creature fails validation.
 
 **Budget and gates.** Nominated candidates join the next experiment only if the
 incumbent is unchanged (otherwise dropped as stale). They occupy ordinary
