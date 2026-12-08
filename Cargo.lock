@@ -201,10 +201,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "neat-compact-f32"
+version = "0.31.10"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.10#44970d3673bef046fe1cb04cc3b0e3b972031472"
+
+[[package]]
 name = "neat-core"
-version = "0.31.7"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.7#650ce86159bf2926ed314bcd9e4a5ab113187a0d"
+version = "0.31.10"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.10#44970d3673bef046fe1cb04cc3b0e3b972031472"
 dependencies = [
+ "neat-compact-f32",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -212,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_lamarck"
-version = "0.1.64"
+version = "0.1.65"
 dependencies = [
  "clap",
  "neat-core",

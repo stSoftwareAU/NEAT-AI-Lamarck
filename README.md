@@ -2045,6 +2045,10 @@ step cap rather than on its learning rate. Questions 4–7 need the arms wired u
 [#96](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/96) and still to be
 run under [#98](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/98).
 
+The opt-in neutral-synapse pruning arm (#305) failed its paired A/B and was
+removed; the negative result is in
+[`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
+
 ## Outstanding work
 
 | Issue | Gap |

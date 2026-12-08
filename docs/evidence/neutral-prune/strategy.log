@@ -1,0 +1,10 @@
+# per-run 'neutral_prune' strategy figures from 'neat_ai_lamarck report' on each on-arm journal (wins, candidates, credited full-corpus score gain)
+s1 on neutral_prune wins 6 candidates 279 credited_score_gain 0.00020945311716114023
+s2 on neutral_prune wins 10 candidates 280 credited_score_gain 0.0002553400377898196
+s3 on neutral_prune wins 8 candidates 358 credited_score_gain 0.00010377489044721688
+s4 on neutral_prune wins 5 candidates 257 credited_score_gain 0.0001626992374864633
+s5 on neutral_prune wins 2 candidates 267 credited_score_gain 0.00018205836003049036
+s6 on neutral_prune wins 0 candidates 39 credited_score_gain 0.0
+s7 on neutral_prune wins 0 candidates 33 credited_score_gain 0.0
+s9 on neutral_prune wins 1 candidates 29 credited_score_gain 9.457512743060725e-05
+s10 on neutral_prune wins 2 candidates 54 credited_score_gain 0.00026179771132650576
