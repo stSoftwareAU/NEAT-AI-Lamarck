@@ -2034,6 +2034,10 @@ The open experimental questions the journal is designed to answer:
 7. As the incumbent improves, how quickly does the hit rate fall?
 8. Given the 45-minute useful-life constraint, how much analysis is economically justified before trying another candidate batch?
 
+The opt-in neutral-synapse pruning arm (#305) failed its paired A/B and was
+removed; the negative result is in
+[`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
+
 Questions 1–3 and 8 have a first single-seed answer. The follow-up campaign
 for #75 — an output-focus slice, a backprop step A/B and a batch-size A/B,
 118 further experiments — is written up in

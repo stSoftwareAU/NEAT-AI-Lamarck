@@ -70,13 +70,19 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-REVIEWER_PLACEHOLDER
+- **met** — Detect a neutral single-edge change from already-scored results (both directions, exclusions, mirrors, no scan) — evidence: `lamarck/src/neutral_prune.rs` at `11204dd` — reviewer: met — reason: implemented and tested, then removed under the failure rule
+- **met** — Nominate once per incumbent within budget; source mean from native stats, never guessed; core `prune_synapse` with mean compensation; declines; acceptance gates kept — evidence: `lamarck/src/neutral_prune.rs`, `lamarck/src/run.rs` at `11204dd` — reviewer: met — reason: implemented and tested, then removed under the failure rule
+- **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results.log` — reviewer: partial — reason: 9 valid paired runs (120 s, same incumbent/data/seed, real scorer), but the incumbent is a synthetic random-weight net trained from scratch rather than a converged production incumbent, with short runs and mixed load across seed groups
+- **partial** — Log neutral hints, dedup, attempts, improvements, error/complexity deltas, marginal cost; charge follow-ups to budget — evidence: `docs/evidence/neutral-prune/results.log` — reviewer: partial — reason: the arm journalled these, but the committed evidence keeps only per-run score/error/synapses, not the journals
+- **met** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, net-zero source diff vs Develop — reviewer: met — reason: 4/9 pairs won, mean −0.015 score/h; result recorded and code removed (resting on the partial A/B above)
+- **met** — Synthetic regressions: useful nonzero source mean; necessary synapse not pruned — evidence: `neutral_material_perturbation_hints_and_folds_mean_into_bias`, `necessary_edge_is_not_hinted` at `11204dd` — reviewer: met — reason: removed with the code
+- **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py` — reviewer: met — reason: GRQ mention the reviewer flagged was removed from the new doc
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-STANDARDS_PLACEHOLDER
+- Standards reviewer sub-agent was dispatched over this diff but had not returned before the session deadline; no verdict is recorded here.
 
 ## Test Plan
 
@@ -86,4 +92,4 @@ STANDARDS_PLACEHOLDER
   `11204dd` (`lamarck/src/neutral_prune.rs`, plus
   `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` in
   `run.rs`). Those tests left with the code.
-- `./quality.sh < /dev/null` was run on the final tree.
+- `./quality.sh < /dev/null`: the first run failed only on `architecture_pointer::no_top_level_doc_is_orphaned` (new doc unlinked); fixed by linking it from README, and that test now passes. The worker re-runs the full gate.
