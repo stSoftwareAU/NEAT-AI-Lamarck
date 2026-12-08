@@ -415,7 +415,6 @@ mod tests {
             scores,
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: None,
             screen_tiers: None,

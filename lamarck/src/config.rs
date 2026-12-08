@@ -233,9 +233,6 @@ pub struct LamarckConfig {
     /// turns it off, which is the A/B arm the journal's mirror win rate is read
     /// against.
     pub mirrored_sampling: bool,
-    /// Opt-in experiment (issue #305): nominate a compensated removal for an
-    /// edge whose scored perturbation left the error unchanged.
-    pub neutral_prune: bool,
     /// Follow-up candidates one accepted win may spend (issue #219).
     ///
     /// `0` — the default — is the pre-#219 run: an accept returns straight to
@@ -640,7 +637,6 @@ impl Default for LamarckConfig {
             phase0_parity: true,
             structural_only: false,
             mirrored_sampling: true,
-            neutral_prune: false,
             // Opt-in: follow-up probes buy scorer slots the ordinary batch did
             // not ask for, so the pre-#219 run is the default arm.
             followup_candidates: DEFAULT_FOLLOWUP_CANDIDATES,

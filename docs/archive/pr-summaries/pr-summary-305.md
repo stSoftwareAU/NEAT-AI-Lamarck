@@ -1,57 +1,89 @@
 ## Summary
 
-Adds the opt-in `--neutral-prune` experiment (off by default). Lamarck already scores single-synapse weight perturbations, including `structural_weaken`, `stats_weight`, random and mirrored pairs. When one of these materially moves an edge yet leaves paired raw error unchanged against the baseline in the same scorer batch, the edge is nominated once per incumbent for a compensated removal through neat-core's `prune_synapse`. The removal enters the next batch in an ordinary candidate slot. The paired A/B that decides whether the experiment is kept has not been run, so this is Part of #305.
+Built the opt-in `--neutral-prune` experiment and measured it with a paired A/B,
+which came out negative. As issue #305 requires, the experiment code has been
+removed and the negative result recorded in `docs/neutral-prune-economics.md`,
+with raw evidence and reproduction scripts in `docs/evidence/neutral-prune/`.
+The net code change against `Develop` is zero. The implementation remains on
+this branch at commit `11204dd` (`lamarck/src/neutral_prune.rs`).
 
 ## Spec
 
 ### Intent and Rationale
 
-- The evidence is a by-product of scores the run has already paid for, so the change adds no scan stage and no new random probes.
-- `neat_core::prune_synapse` with `PruneStats::mean` does the removal and compensation, so Lamarck runs no second pruning engine and does no local rewrite.
+- The arm reused perturbations the run had already scored, so it added no scan
+  stage and no new random probes. A single-synapse perturbation that moved an
+  edge materially (|Δw| × source std-dev or |mean| above `--min-improvement`)
+  while leaving raw error within that floor in both directions nominated the
+  edge once per incumbent. The removal itself was neat-core's `prune_synapse`
+  with `PruneStats::mean`. Declines covered uncompensated aggregate or `IF`
+  targets, new zero weights (core #908), core refusal and validation failure.
+  Nominated removals took ordinary slots (at most `candidates/4`) and passed the
+  normal screen, promote and full-corpus acceptance.
+- The issue's own rule decided the outcome: keep the arm only on a repeatable
+  positive score gain per hour, and otherwise record the negative result and
+  remove the experiment-only code.
 
 ### Essential Design Decisions
 
-- **Neutral:** |Δ raw error| ≤ the run's `--min-improvement` floor (the existing numerical floor), in both directions. Any single-edge trial on the same edge in the batch that moved error past the floor vetoes that edge. **Material:** |Δw| × the source's measured activation std-dev (or |mean| when the std-dev is 0) exceeds that same floor. This scales evidence with the perturbation instead of using a fixed weight threshold. Hints confirmed by both mirror directions rank first.
-- **Source statistics:** the source mean comes only from the focus scan's existing `IncomingSourceStats` (edges into an analysed focus). Edges without them are never hinted, so the mean is never guessed. Incumbent edges with weight 0 are left to zero-weight compaction.
-- **Declines:** a nomination is declined when core reports any `uncompensated` target (an aggregate or `IF`), when the result has more zero-weight synapses than the incumbent (NEAT-AI-core #908), when core refuses, or when validation fails. In every case the incumbent stays unchanged.
-- **Budget and gates:** pending removals are used only when the next batch has the same incumbent id; otherwise they are dropped as stale. They take ordinary slots, at most `candidates/4`, and follow-ups stay additive. They go through the normal screen, promote and full-corpus acceptance. A full-corpus raw-error regression past the floor bars a removal. Removals are kept out of combos because `merge_candidate_deltas` cannot express a removed synapse; a removal wins as a single only when its gain is larger.
+- **A/B design:** each pair ran `off` (current Lamarck) against `on`
+  (`--neutral-prune`). Both arms had `--timeout-seconds 120`, the same
+  incumbent `creature.json`, the same corpus, the same `--seed` and
+  `--candidates 24`. Both arms of a pair ran at the same time on the same box,
+  so they shared the same load. Each run's final `best.json` was re-scored by
+  `rust_scorer --gpu off` on the full corpus.
+- **Result:** 9 valid pairs. `on` won only 4. The mean was −0.00049 score per
+  run (≈ −0.015 score/hour), against a per-seed spread of −0.0046 to +0.0033.
+  The strategy's own credited gain was only +0.0001 to +0.00026 per run, and
+  final synapse counts were not consistently lower. This is not a repeatable
+  positive gain, so the code was removed.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed Develop@9721ca531479 — since 2026-12-07T00:52:09Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**.
-- The A/B needs the NEAT-AI scorer and a training corpus, and neither is available in this container. Owner step: run paired journals at equal elapsed budget, identical incumbent, data and `--seed`, with and without `--neutral-prune`. Compare per-strategy `neutral_prune` gain per hour (`scripts/report-experiments.sh`) and the `neutralPrune` journal records. Keep the code only on a repeatable positive result; otherwise record the negative result and remove the experiment code.
-- Lamarck has no frozen-synapse concept, so there was no frozen rule to apply. Coordination with core #895 and Discovery #2593 is by reuse: the prune itself is core's `prune_synapse`.
+- The production creature and corpus are not on this box, and the issue asks
+  for public synthetic fixtures only. The A/B therefore used a public synthetic
+  benchmark built by `docs/evidence/neutral-prune/gen.py`. It has 24 000
+  records with 10 inputs and 1 output, and the incumbent is a sparse
+  24-hidden-neuron `TANH` creature with 171 synapses. Scoring used a real
+  NEAT-AI-scorer release build.
+- Seed 8 was excluded: an unrelated process deleted the scorer binary from disk
+  mid-pair.
 
 ## Evidence
 
-Backend/CLI change only, with no UI files.
+Backend experiment only, with no UI files. Raw per-seed numbers are in
+`docs/evidence/neutral-prune/results.log`. To reproduce, run
+`docs/evidence/neutral-prune/ab.sh <lamarck> <rust_scorer> <workdir> 120 <seeds…>`.
 
 ```mermaid
 flowchart LR
-    S[screen batch scores] --> H{single-edge change,<br/>raw error within floor,<br/>material effective change}
-    H -->|hint| N[nominate once per<br/>incumbent + edge]
-    N --> P[neat-core prune_synapse<br/>with measured source mean]
-    P -->|declined| K[keep incumbent]
-    P -->|candidate| B[next batch, ordinary slot,<br/>same incumbent only]
-    B --> G[screen / promote / full-corpus<br/>acceptance + no error regression]
+    I[same incumbent, corpus, seed] --> OFF[off: current Lamarck, 120 s]
+    I --> ON[on: --neutral-prune, 120 s]
+    OFF --> S[full-corpus re-score of best.json]
+    ON --> S
+    S --> V{repeatable positive gain/h?}
+    V -->|no: 4 of 9 pairs, mean −0.015/h| R[record negative result,<br/>remove experiment code]
 ```
 
 ## Acceptance Criteria
 
-- **missing** — "A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds" — reason: needs the NEAT-AI scorer and a corpus, which this container lacks. The arm and its journal fields (hints, dedup, declines, attempts, stale drops, error regressions, per-strategy cost) are in place for the owner run.
-- **missing** — "Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails" — reason: depends on the A/B results above.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+REVIEWER_PLACEHOLDER
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+STANDARDS_PLACEHOLDER
 
 ## Test Plan
 
-- `lamarck/src/neutral_prune.rs`:
-  - `neutral_material_perturbation_hints_and_folds_mean_into_bias` — a nonzero source mean of 0.8 gives a bias of 0.57 and the edge is removed.
-  - `necessary_edge_is_not_hinted` — when one direction is neutral and the other moves error, the edge is not hinted.
-  - `exclusions` — multi-change, no-op, failed, zero-weight, no-stats, tiny-perturbation and missing-baseline cases.
-  - `ledger_dedups_per_incumbent_and_drops_stale`
-  - `mirror_confirmed_sorts_first`
-  - `aggregate_target_is_declined_as_uncompensated`
-- `lamarck/src/run.rs`:
-  - `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` — runs end to end with the flag on and off.
-  - `run_header_records_the_neutral_prune_arm` — the header round-trips, and a legacy header decodes as off.
-- Existing `ExperimentRecord` / `UnacceptedJournal` literals gained `neutral_prune: None`. No assertions were removed.
-- `./quality.sh < /dev/null` passed on the final code ("All quality checks passed!").
+- Paired A/B: `docs/evidence/neutral-prune/ab.sh`, with seeds 1–10 at 120 s per
+  arm. Results are in `docs/evidence/neutral-prune/results.log`.
+- Before the removal, the implementation's unit and end-to-end tests passed at
+  `11204dd` (`lamarck/src/neutral_prune.rs`, plus
+  `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` in
+  `run.rs`). Those tests left with the code.
+- `./quality.sh < /dev/null` was run on the final tree.

@@ -250,12 +250,6 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     no_mirrored_sampling: bool,
 
-    /// Experiment (issue #305): prune an edge whose scored perturbation
-    /// materially changed its weight yet left the error unchanged, folding its
-    /// mean contribution into the target bias. Off by default.
-    #[arg(long, default_value_t = false)]
-    neutral_prune: bool,
-
     /// Follow-up candidates each accepted win may probe its own neighbourhood
     /// with (issue #219). `0` (default) returns straight to the broad mix.
     ///
@@ -556,7 +550,6 @@ fn main() -> ExitCode {
         phase0_parity: !cli.skip_phase0,
         structural_only: cli.structural_only,
         mirrored_sampling: !cli.no_mirrored_sampling,
-        neutral_prune: cli.neutral_prune,
         followup_candidates: cli.followup_candidates,
         followup_experiments: cli.followup_experiments,
         screen_sample_rate: if cli.screen_sample_rate > 0.0 && cli.screen_sample_rate < 1.0 {

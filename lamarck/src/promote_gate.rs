@@ -672,7 +672,6 @@ mod tests {
             scores: BTreeMap::new(),
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: Some(
                 screen

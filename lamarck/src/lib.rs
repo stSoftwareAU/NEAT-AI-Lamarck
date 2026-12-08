@@ -25,7 +25,6 @@ pub mod memetic;
 pub mod memo;
 pub mod mirror;
 pub mod neighbourhood;
-pub mod neutral_prune;
 pub mod observations;
 pub mod parity;
 pub mod promote_gate;

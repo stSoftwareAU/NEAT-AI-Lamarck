@@ -2169,7 +2169,6 @@ mod tests {
             scores: BTreeMap::new(),
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: None,
             screen_tiers: None,
@@ -2519,7 +2518,6 @@ mod tests {
             scores: BTreeMap::new(),
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: None,
             screen_tiers: None,
@@ -2880,7 +2878,6 @@ mod tests {
             },
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: Some({
                 let mut m = BTreeMap::new();
@@ -2940,7 +2937,6 @@ mod tests {
             },
             mirror_axis_failures: None,
             follow_up: None,
-            neutral_prune: None,
             neighbourhood: None,
             screen_scores: None,
             screen_tiers: None,
