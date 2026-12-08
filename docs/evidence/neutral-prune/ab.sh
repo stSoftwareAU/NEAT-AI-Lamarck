@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Paired A/B for issue #305: equal elapsed budget, identical incumbent/data/seed.
+# Usage: ab.sh <lamarck> <rust_scorer> <workdir> <budget-seconds> <seed>...
+# Setup (fresh workdir): python3 -I gen.py <workdir>   # writes data/ and creature.json
+# Replay: ab.sh <lamarck built from 11204dd> <rust_scorer> <workdir> 120 1 2 3
 set -euo pipefail
 L=$1; S=$2; W=$3; BUDGET=$4; shift 4
 export NEAT_SCORER_GPU=off
 cd "$W"
+mkdir -p runs
 for seed in "$@"; do
   pids=()
   for arm in off on; do

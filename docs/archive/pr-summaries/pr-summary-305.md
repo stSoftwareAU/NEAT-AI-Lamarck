@@ -61,10 +61,14 @@ Backend experiment only, with no UI files.
 - **Strategy figures:** per-run `neutral_prune` wins, candidates and credited
   gain (from `neat_ai_lamarck report`) are in
   `docs/evidence/neutral-prune/strategy.log`.
-- **Reproduce:** run
+- **Reproduce:** on a fresh workdir, first run
+  `python3 -I docs/evidence/neutral-prune/gen.py <workdir>` (it writes `data/`
+  and `creature.json`), then
   `docs/evidence/neutral-prune/ab.sh <lamarck> <rust_scorer> <workdir> 120 <seeds…>`
-  with a `<lamarck>` built from `11204dd`. After the runs, `ab.sh` was changed
-  to abort on a failed arm (seed 8's failure had been caught by hand).
+  with a `<lamarck>` built from `11204dd`. `ab.sh` creates `<workdir>/runs/`
+  itself before launching either arm, and documents these steps in its header.
+  After the runs, `ab.sh` was changed to abort on a failed arm (seed 8's
+  failure had been caught by hand) and to create `runs/`.
 - **Docs:** I read README "Open questions" and "Outstanding work". I added a
   one-paragraph pointer at the end of the open-questions section, plus a new
   `docs/neutral-prune-economics.md`, a CHANGELOG `[Unreleased]` entry and
@@ -94,8 +98,8 @@ flowchart LR
 - **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results.log` — reviewer: partial — reason: 9 valid paired runs (120 s, same incumbent/data/seed, real scorer), but the incumbent is a synthetic random-weight net trained from scratch rather than a converged production incumbent, with short runs and mixed load across seed groups
 - **partial** — Log neutral hints, dedup, attempts, improvements, error/complexity deltas, marginal cost; charge follow-ups to budget — evidence: `docs/evidence/neutral-prune/results.log`, `docs/evidence/neutral-prune/strategy.log` — reviewer: partial — reason: the arm journalled these, but the committed evidence keeps only per-run score/error/synapses and strategy wins/candidates/gain, not the hint/dedup/decline journals
 - **met** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, net-zero source diff vs Develop — reviewer: met — reason: 4/9 pairs won, mean −0.015 score/h; result recorded and code removed (resting on the partial A/B above)
-- **met** — Synthetic regressions: useful nonzero source mean; necessary synapse not pruned — evidence: `neutral_material_perturbation_hints_and_folds_mean_into_bias`, `necessary_edge_is_not_hinted` at `11204dd` — reviewer: met — reason: removed with the code
-- **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py` — reviewer: met — reason: GRQ mention the reviewer flagged was removed from the new doc
+- **partial** — Synthetic regressions: useful nonzero source mean; necessary synapse not pruned — evidence: `neutral_material_perturbation_hints_and_folds_mean_into_bias`, `necessary_edge_is_not_hinted` at `11204dd` — reviewer: partial — reason: the first regression was covered, but `necessary_edge_is_not_hinted` used fabricated errors (one neutral and one already harmful direction) and only asserted that no hint was emitted; no regression removed a necessary synapse after a neutral perturbation or showed the full-corpus acceptance gate keeping the incumbent when the removal is harmful, and the tests were removed with the code
+- **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py` — reviewer: met — reason: the new material (doc, fixtures, scripts and this summary) uses a public synthetic benchmark and names no private application
 
 ## Standards Review
 
@@ -108,6 +112,7 @@ flowchart LR
 - **violation** — Never Fail Silently: bare `wait` ignored a failed arm — evidence: `docs/evidence/neutral-prune/ab.sh:14` — reason: fixed in this diff
 - **violation** — Insert location: README note split the open-questions list from its answer — evidence: `README.md:2048` — reason: fixed in this diff (moved after the answer paragraph)
 - **violation** — Commit messages: `d04bbbc` and `11204dd` lack a #305 reference, and worker commits lack the run-id trailer — evidence: `git log origin/Develop..HEAD` — reason: not fixed; history is not rewritten here, and the PR is expected to be squash-merged
+- **violation** — Replay fails on a fresh workdir: `ab.sh` redirected arm output to `runs/` before it existed, and the setup step was undocumented — evidence: `docs/evidence/neutral-prune/ab.sh` — reason: fixed in this diff (`mkdir -p runs`; usage and `gen.py` setup in the header and Evidence)
 - **clean** — Australian spelling, no version bump needed (no source change), CHANGELOG under [Unreleased], markdownlint, shellcheck, no secrets, core #908 citation, Spec bullet limits, Mermaid present, doc numbers match `results.log`, new doc linked, public synthetic fixtures only
 
 ## Test Plan
@@ -118,4 +123,7 @@ flowchart LR
   `11204dd` (`lamarck/src/neutral_prune.rs`, plus
   `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` in
   `run.rs`). Those tests left with the code.
-- `./quality.sh < /dev/null`: the first run failed only on `architecture_pointer::no_top_level_doc_is_orphaned` because the new doc was unlinked. After linking it from the README, a full re-run passed ("All quality checks passed!"). That re-run covered every change except this summary file, which was edited after it started.
+- `./quality.sh < /dev/null`: the first run failed only on `architecture_pointer::no_top_level_doc_is_orphaned` because the new doc was unlinked. After linking it from the README, a full re-run passed ("All quality checks passed!"). That re-run covered every change except this summary file and the later `ab.sh` `runs/` fix.
+- `shellcheck docs/evidence/neutral-prune/ab.sh` passes after the `runs/` fix. The
+  fresh-workdir replay itself was not rerun, since the benchmark needs a release
+  `rust_scorer` and a 120 s run per arm.
