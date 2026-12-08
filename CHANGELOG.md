@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`--neutral-prune` experiment: opportunistic synapse pruning (Issue #305).**
+  Off by default. A single-synapse weight perturbation already scored in a batch
+  that materially changed the edge's contribution but left raw error unchanged
+  against the baseline (within the `--min-improvement` floor, both directions)
+  nominates that synapse once per incumbent for pruning via neat-core's
+  `prune_synapse` with the measured source mean as compensation. Candidates take
+  ordinary slots (at most a quarter of `--candidates`), face the normal screen,
+  promote and acceptance, and cannot win if full-corpus raw error regresses
+  beyond the floor. Journalled as `neutralPrune` per experiment and in the
+  header; wins and cost are attributed to strategy `neutral_prune`. The paired
+  A/B that decides whether to keep it has not been run yet.
+
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**
   `Arm::ProductionRefine` (`lamarck/src/weight_bench/production.rs`) drives the
   real `generate_candidate_batch` pipeline, with statistics from the production
