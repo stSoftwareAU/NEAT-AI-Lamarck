@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with a stated reason, for unsupported creatures. Lamarck forwards the scorer's
   stderr, tallies each cohort call as hosted, fallback, unreported or failed,
   logs one `scorer cohort mode` summary at the end of the run and warns when
-  cohort mode was requested but never hosted. `scorer_call_cost_bench` takes an
+  cohort mode was requested but never hosted. The run-header `config` records the
+  arm as `scorerCohort`. `scorer_call_cost_bench` takes an
   optional seventh `COHORT` argument. Adds `scripts/run-scorer-cohort-ab.sh`
   (paired off/screen/all A/B) and `scripts/synthetic-cohort-fixture.py` (public
   synthetic creature and corpus). On the public synthetic fixture cohort mode cut

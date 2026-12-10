@@ -21,6 +21,7 @@ Closes #306.
 - **`off` is the default.** It spawns the scorer with byte-for-byte today's arguments and inherited stderr.
 - **Only an explicit status line counts as hosted.** When cohort mode is requested, Lamarck pipes the scorer's stderr through a reader thread. The thread forwards every line, survives non-UTF-8 lines and keeps the `[cohort]` lines. A call with no `[cohort]` line is `unreported` and logs a warning; it is never counted as hosted.
 - **An old scorer fails loudly.** A scorer without `--cohort` exits non-zero, and that is the existing `ScorerError::Process` failure, counted as `failed` in the tally. Lamarck does not silently retry such a call in directory mode.
+- **The arm is recorded in the journal.** `--scorer-cohort` is carried in `LamarckConfig::scorer_cohort` and written to the `runHeader` `config` as `scorerCohort` (`off`, `screen` or `all`) on every run, like the other A/B knobs. The mode changes which scorer path produces the recorded scores, so a journal must identify its arm and a replay must be able to select the same path. Journals written before the knob have no `scorerCohort`; they parse as `None` and ran `off`. The README `runHeader` field list names it.
 - **Coordination with #305.** Its neutral-prune arm was already removed as a negative result (`docs/neutral-prune-economics.md`). This PR adds no prune or follow-up algorithm.
 
 ### Undiscoverable Facts
@@ -73,12 +74,14 @@ flowchart LR
   - `old_scorer_fails_loudly`: a non-zero exit is an error and is counted as `failed`.
   - `non_utf8_stderr_does_not_stop_the_reader`: observed failing with the reader that stopped at invalid UTF-8, and passing after the fix.
   - `cohort_parser_reads_hosted_line`, `cohort_parser_tolerates_mangled_hosted_tail`, `cohort_parser_ignores_unrelated_lines` and `cohort_mode_parses_from_cli_values`.
+- **Run-header test.** `lamarck/src/run.rs::run_header_records_the_scorer_cohort_arm` asserts `"scorerCohort":"off"` for the default config, `"scorerCohort":"screen"` and `"scorerCohort":"all"` for those configs (with a decode round-trip), and that a journal without the field still parses as `None`.
 - **Stub lock.** The stub tests hold a module lock, because parallel tests otherwise hit `Text file busy` on exec; this was seen once before the lock. After the fix, `cargo test --lib scorer` passed 42/42 on 5 consecutive runs.
 - **Existing tests.** No existing test was edited or removed. `lamarck/tests/readme_contract.rs` passes with the new README row.
-- **Quality gate.** `./quality.sh < /dev/null` passed on commit `610ff1c` (1043 tests, 0 failed). That commit has all code, scripts and README changes. The commits after it change only `docs/scorer-cohort.md`, `docs/evidence/scorer-cohort/call-cost.txt` and this summary, and markdownlint reports 0 issues on them.
+- **Quality gate.** `./quality.sh < /dev/null` passed on commit `610ff1c` (1043 tests, 0 failed), before the run-header recording was added. After adding it, `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass, including the new `run_header_records_the_scorer_cohort_arm` test and `lamarck/tests/readme_contract.rs`.
 
 ## Not done
 
 - The paired comparison ran on a small public synthetic fixture: 2 seeds and 75 s per arm. A run at production scale, where scorer time dominates wall time, with more seeds and longer arms has not been done. `docs/scorer-cohort.md` gives the command for it.
+- The six `docs/evidence/scorer-cohort/*-report.json` files were produced before `scorerCohort` was recorded, so their journals carry no cohort arm; the arm for each is identified by the file name and `ab-table.txt`. They were not regenerated.
 - The GPU path was not exercised: Lamarck never passes `--gpu`, and the scorer's cohort mode is CPU-only.
 - The old-scorer failure path is tested with a stub only. No pre-v1.1.117 scorer binary was run.

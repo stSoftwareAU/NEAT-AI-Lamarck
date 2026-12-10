@@ -592,6 +592,7 @@ fn main() -> ExitCode {
         failed_cache_stand_down_margin_ms: cli.failed_cache_stand_down_margin_ms,
         failed_cache_stand_down_window: cli.failed_cache_stand_down_window,
         failed_cache_max_bytes: cli.failed_cache_max_bytes,
+        scorer_cohort: cli.scorer_cohort,
     };
 
     // Fail before spawning the scorer rather than deep inside the run.
@@ -634,7 +635,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let cohort_mode = cli.scorer_cohort;
+    let cohort_mode = config.scorer_cohort;
     let scorer = ExternalScorer::new(cli.scorer).with_cohort(cohort_mode);
 
     // SIGINT/SIGTERM must stop the run gracefully (issue #72): the loop polls
