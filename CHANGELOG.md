@@ -8,12 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Neutral-synapse pruning experiment recorded as a negative result (Issue #305).**
-  An opt-in `--neutral-prune` arm was built and measured with a paired A/B: equal
-  elapsed budget, identical incumbent, data and `--seed`, real NEAT-AI-scorer. It
-  won only 4 of 9 pairs, with a mean of −0.00049 score per 120 s run. That is no
-  repeatable gain per hour, so, as the issue requires, the experiment code was
-  removed and the evidence kept in `docs/neutral-prune-economics.md`.
+- **Opt-in neutral-synapse pruning arm retained (Issue #305).**
+  `--neutral-prune` (off by default, crate 0.1.66) nominates an edge for a
+  mean-compensated `prune_synapse` removal when an already-scored
+  single-synapse perturbation moved it materially but left raw error unchanged.
+  Paired A/Bs at equal elapsed budget: negative from a random incumbent (4 of 9
+  pairs, mean −0.00049 per 120 s run), positive from a pre-trained incumbent
+  (6 of 6 pairs, mean +0.00032 per 240 s run, about +0.0048 score per hour).
+  Synthetic benchmark only; see `docs/neutral-prune-economics.md`.
 
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**
   `Arm::ProductionRefine` (`lamarck/src/weight_bench/production.rs`) drives the
