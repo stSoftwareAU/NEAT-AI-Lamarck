@@ -6343,6 +6343,49 @@ mod tests {
             0,
             "no removal won, so none is confirmed"
         );
+
+        // An ordinary winner must not be credited. ScriptedScorer lets the
+        // ordinary candidate-000 win the opening round, and the arm journals
+        // that round, so a 0 here pins the prune_stems filter in the
+        // confirmed-improvements increment: dropping that filter would turn
+        // this into a 1.
+        let dir = tempdir().unwrap();
+        let (creature_path, training) = tiny_setup(dir.path());
+        let mut config = reproducibility_config(creature_path, training, dir.path().join("out"));
+        config.neutral_prune = true;
+        let result = run_optimisation(
+            &config,
+            &ScriptedScorer {
+                calls: Arc::new(Mutex::new(0)),
+            },
+        )
+        .unwrap();
+        let records = experiment_records(&result.journal_path);
+        let ordinary_winners: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|r| {
+                r.accepted
+                    && r.winner.as_ref().is_some_and(|stem| {
+                        candidate_stem_index(stem)
+                            .and_then(|i| r.candidates.get(i))
+                            .is_some_and(|c| c.strategy != CandidateStrategy::NeutralPrune)
+                    })
+            })
+            .collect();
+        assert!(
+            !ordinary_winners.is_empty(),
+            "the scripted ordinary candidate must win an accepted round"
+        );
+        for record in ordinary_winners {
+            let n = record
+                .neutral_prune
+                .as_ref()
+                .expect("the arm journals every round");
+            assert_eq!(
+                n.confirmed_improvements, 0,
+                "an ordinary winner is not a confirmed removal"
+            );
+        }
     }
 
     /// Issue #305: an edge the creature file marks frozen is never nominated
