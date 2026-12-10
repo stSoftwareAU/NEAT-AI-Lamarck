@@ -1009,7 +1009,7 @@ mod tests {
             }
         }
 
-        const HOSTED: &str = "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 150, 0.3333x)";
+        const HOSTED: &str = "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 200, 0.2500x)";
         const FALLBACK_REASON: &str = "creature c001 is recurrent (forwardOnly: false)";
 
         #[test]
@@ -1132,7 +1132,7 @@ mod tests {
     fn cohort_parser_reads_hosted_line() {
         let path = parse_cohort_path(&[
             "noise",
-            "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 150, 0.3333x)",
+            "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 200, 0.2500x)",
         ]);
         match path {
             CohortPath::Hosted {

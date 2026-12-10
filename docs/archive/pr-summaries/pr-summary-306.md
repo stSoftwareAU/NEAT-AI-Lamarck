@@ -73,6 +73,7 @@ flowchart LR
   - `screen_only_applies_to_subsample_calls`: the subsample call gets `--cohort`, and the full-corpus call does not.
   - `old_scorer_fails_loudly`: a non-zero exit is an error and is counted as `failed`.
   - `non_utf8_stderr_does_not_stop_the_reader`: observed failing with the reader that stopped at invalid UTF-8, and passing after the fix.
+  - The hosted-line fixtures (`HOSTED` and `cohort_parser_reads_hosted_line`) give the neuron pair (40 of 120, 0.3333x) and the synapse pair (50 of 200, 0.2500x) different ratios. The tests assert `40.0 / 120.0`, so a parser that read the synapse pair would fail them.
   - `cohort_parser_reads_hosted_line`, `cohort_parser_tolerates_mangled_hosted_tail`, `cohort_parser_ignores_unrelated_lines` and `cohort_mode_parses_from_cli_values`.
 - **Run-header test.** `lamarck/src/run.rs::run_header_records_the_scorer_cohort_arm` asserts `"scorerCohort":"off"` for the default config, `"scorerCohort":"screen"` and `"scorerCohort":"all"` for those configs (with a decode round-trip), and that a journal without the field still parses as `None`.
 - **Stub lock.** The stub tests hold a module lock, because parallel tests otherwise hit `Text file busy` on exec; this was seen once before the lock. After the fix, `cargo test --lib scorer` passed 42/42 on 5 consecutive runs.
