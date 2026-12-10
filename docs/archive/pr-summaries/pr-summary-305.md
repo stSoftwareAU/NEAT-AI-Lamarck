@@ -115,7 +115,7 @@ flowchart LR
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — At existing native candidate result handling, identify a genuinely evaluated single-edge change vs its exact incumbent (same records, cost and scorer). Use raw error and existing numerical noise policy, both directions; exclude no-op, failed, multi-change, stale, frozen or invalid trials — evidence: `lamarck/src/neutral_prune.rs::exclusions`, `mirror_confirmed_sorts_first`, `necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate` — reviewer: met — reason: the reviewer noted one gap: Lamarck has no frozen-synapse concept, so that exclusion relies on neat-core; the noise floor is the `--min-improvement` acceptance floor
-- **met** — Within the ordinary candidate/time budget, nominate that edge (from UUID, to UUID, role) once per relevant incumbent context … Call existing neat-core `prune_synapse` with mean compensation, no local rewrite … decline unsupported cases. Do not bypass screen/promote, authoritative full-corpus same-basis scoring or current acceptance — evidence: `lamarck/src/neutral_prune.rs::aggregate_target_is_declined_as_uncompensated`, `lamarck/src/run.rs::neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` — reviewer: met
+- **met** — Within the ordinary candidate/time budget, nominate that edge (from UUID, to UUID, role) once per relevant incumbent context … Call existing neat-core `prune_synapse` with mean compensation, no local rewrite … decline unsupported cases. Do not bypass screen/promote, authoritative full-corpus same-basis scoring or current acceptance — evidence: `lamarck/src/neutral_prune.rs::aggregate_target_is_declined_as_uncompensated`, `lamarck/src/run.rs::neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` (requires a removal in a batch filled exactly to budget) — reviewer: met
 - **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/evidence/neutral-prune/results-pretrained.log`, `docs/neutral-prune-economics.md` — reviewer: partial — reason: the binary was built from `11204dd`, so it covers neither the head's slot trimming nor the new gate code; one synthetic incumbent, 6 pairs
 - **partial** — log neutral hints, dedup, attempts, confirmed improvements, error/complexity deltas and marginal cost. Charge every follow-up to the budget — evidence: `NeutralPruneRecord`/`PruneAttempt` in `lamarck/src/neutral_prune.rs`, `held_removal_is_eligible_and_marginal_cost_is_its_share`, `docs/evidence/neutral-prune/journal-pretrained.log` — reviewer: partial — reason: every field is now journalled and removals take ordinary slots, but no A/B run has recorded the new per-attempt deltas or marginal cost yet
 - **partial** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results-pretrained.log` — reviewer: partial — reason: retained default-off on a 6/6 positive pre-trained A/B with the negative random-start A/B recorded, but the gain rests on one synthetic incumbent and no second incumbent or production run repeats it
@@ -130,7 +130,7 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Mirrored-sampling contract: truncating ordinary candidates by position could split a ±δ pair and leave the kept half recorded as paired — evidence: `lamarck/src/run.rs:2398` — reason: fixed in this diff (`trim_ordinary_keeping_pairs_honest`, test `trim_ordinary_unpairs_a_half_whose_twin_was_cut`)
+- **violation** — Mirrored-sampling contract: truncating ordinary candidates by position could split a ±δ pair and leave the kept half recorded as paired — evidence: `lamarck/src/run.rs:2398` — reason: fixed in this diff (`trim_ordinary_keeping_pairs_honest`, matching a twin on axis, role and opposite step; tests `trim_ordinary_unpairs_a_half_whose_twin_was_cut`, `trim_ordinary_keeps_an_intact_pair_on_the_same_axis_paired`)
 - **violation** — Check where you insert: `observe_neutral_batch` sat between `handle_scorer_failure`'s doc comment and its `fn` — evidence: `lamarck/src/run.rs:3817` — reason: fixed in this diff
 - **clean** — Checked against `CONTRIBUTING.md` and the README's rules, as the repository has no `CODING-STANDARDS.md` and names no review-only rule:
   - The version bump is not behind `Develop`, and the CHANGELOG entry is under `[Unreleased]`.
@@ -157,9 +157,25 @@ flowchart LR
 - Added `trim_ordinary_unpairs_a_half_whose_twin_was_cut` (`lamarck/src/run.rs`).
   It failed against a truncate-only body (`assertion failed:
   ordinary[2].provenance.mirror.is_none()`) and passes with the fix.
+- A twin is now matched on axis, opposite role and opposite signed step
+  (`(o.delta + pair.delta).abs() < 1e-12`), the key `mirror.rs` uses. Matching
+  on axis and role alone treated a cut half of a different pair on the same
+  axis as the twin. Added
+  `trim_ordinary_keeps_an_intact_pair_on_the_same_axis_paired`: two pairs on
+  one axis with steps ±0.01 and ±0.2, cut at 3, assert the ±0.01 pair keeps
+  both records and only the ±0.2 pair's kept half becomes `mirror: None`.
+  It fails with the axis-and-role match.
+- Tightened `neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget`
+  (`lamarck/src/run.rs`). With the arm on, at least one record must hold a
+  `neutral_prune` candidate with `attempts >= 1`. For each such record, the
+  non-follow-up candidates equal `config.candidates` exactly and
+  `batch_limit` is `Budget`, so a removal takes a slot and does not extend the
+  batch. Red-checked: passing `config.candidates` unreduced to the trim fails
+  the test's budget assertion.
 - Restored tests, all passing on the head
-  (`cargo test -p neat_ai_lamarck --lib neutral_prune`: 10 passed with the
-  two new tests):
+  (`cargo test -p neat_ai_lamarck --lib -- trim_ordinary neutral_prune`: 12
+  passed, which includes the new tests for the trim, the removal and the
+  necessary synapse):
   - six in `lamarck/src/neutral_prune.rs`, including
     `ledger_dedups_per_incumbent_and_drops_stale`;
   - in `lamarck/src/run.rs`, `run_header_records_the_neutral_prune_arm` and
@@ -167,6 +183,9 @@ flowchart LR
 - Existing tests in `failed_cache/rebuild.rs`, `promote_gate.rs`, `report.rs`,
   `screen_calibration.rs` and `run.rs` gained only `neutral_prune: None` in
   struct literals. No assertion changed.
+- On the head with the review fixes, `cargo test -p neat_ai_lamarck
+  < /dev/null` passed 1044 tests (1 ignored), and `cargo clippy --all-targets
+  -- -D warnings` and `cargo fmt --all` were clean.
 - `./quality.sh < /dev/null` on `f7aa440`: "All quality checks passed!" (1041
   tests passed, 0 failed). On `b79b0a4`, `cargo test -p neat_ai_lamarck
   < /dev/null` passed 1043 tests with 0 failed, and `cargo clippy

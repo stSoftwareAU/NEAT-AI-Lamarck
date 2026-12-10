@@ -3874,11 +3874,11 @@ fn trim_ordinary_keeping_pairs_honest(ordinary: &mut Vec<Candidate>, keep: usize
             continue;
         };
         let twin_cut = cut.iter().any(|other| {
-            other
-                .provenance
-                .mirror
-                .as_ref()
-                .is_some_and(|o| o.axis == pair.axis && o.role != pair.role)
+            other.provenance.mirror.as_ref().is_some_and(|o| {
+                // A pair is keyed on axis and step: one axis can carry
+                // several pairs of different step sizes in a batch.
+                o.axis == pair.axis && o.role != pair.role && (o.delta + pair.delta).abs() < 1e-12
+            })
         });
         if twin_cut {
             candidate.provenance.mirror = None;
@@ -6182,6 +6182,45 @@ mod tests {
                 "pruning must not push the batch past its budget"
             );
         }
+        // A removal must actually reach a batch and take an ordinary slot, so
+        // the budget trim at the slot-taking call is pinned.
+        let with_removal: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|record| {
+                record
+                    .candidates
+                    .iter()
+                    .any(|c| c.strategy == CandidateStrategy::NeutralPrune)
+            })
+            .collect();
+        assert!(
+            !with_removal.is_empty(),
+            "the scripted neutral scores must nominate a removal that reaches a batch"
+        );
+        for record in with_removal {
+            let attempts = record
+                .neutral_prune
+                .as_ref()
+                .map(|n| n.attempts)
+                .unwrap_or(0);
+            assert!(
+                attempts >= 1,
+                "a batch holding a removal records its attempt"
+            );
+            let removals = record
+                .candidates
+                .iter()
+                .filter(|c| c.strategy == CandidateStrategy::NeutralPrune)
+                .count();
+            let burst = record.follow_up.as_ref().map(|b| b.candidates).unwrap_or(0);
+            assert_eq!(
+                record.candidates.len() - burst,
+                config.candidates,
+                "removals ({removals}) take ordinary slots: the batch is filled to \
+                 the budget, not extended past it"
+            );
+            assert_eq!(record.batch_limit, Some(BatchLimit::Budget));
+        }
 
         let (_, header, records, encoded) = run(false);
         assert!(!header.config.neutral_prune);
@@ -7167,6 +7206,35 @@ mod tests {
 
     /// Issue #305 / #203: cutting between a pair's halves must not leave the
     /// kept half claiming a twin that is no longer in the batch.
+    #[test]
+    fn trim_ordinary_keeps_an_intact_pair_on_the_same_axis_paired() {
+        use crate::mirror::MirrorRole::{Mirror, Original};
+        let pair = |delta: f64, role| {
+            Some(crate::mirror::MirrorPair {
+                axis: "weight:h1->o1".to_string(),
+                delta,
+                role,
+            })
+        };
+        // Two pairs of different step sizes share one axis; the cut at 3
+        // removes only the large pair's mirror half.
+        let mut ordinary = candidates_for(&["a", "a", "a", "a"]);
+        ordinary[0].provenance.mirror = pair(0.01, Original);
+        ordinary[1].provenance.mirror = pair(-0.01, Mirror);
+        ordinary[2].provenance.mirror = pair(0.2, Original);
+        ordinary[3].provenance.mirror = pair(-0.2, Mirror);
+
+        trim_ordinary_keeping_pairs_honest(&mut ordinary, 3);
+
+        assert_eq!(ordinary.len(), 3);
+        assert!(ordinary[0].provenance.mirror.is_some(), "intact pair kept");
+        assert!(ordinary[1].provenance.mirror.is_some(), "intact pair kept");
+        assert!(
+            ordinary[2].provenance.mirror.is_none(),
+            "only the split pair's kept half is unpaired"
+        );
+    }
+
     #[test]
     fn trim_ordinary_unpairs_a_half_whose_twin_was_cut() {
         let pair = |axis: &str, delta: f64, role: crate::mirror::MirrorRole| {
