@@ -1098,6 +1098,7 @@ mod tests {
             assert!(args.iter().any(|a| a == "--sample-phase"));
             assert_eq!(scorer.cohort_tally().requested_calls, 1);
 
+            drop(stub); // release STUB_LOCK before building a second stub
             let full_stub = Stub::new(Some(HOSTED), false);
             let full = ExternalScorer::new(&full_stub.bin).with_cohort(ScorerCohortMode::Screen);
             full.score_directory_sampled(
