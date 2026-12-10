@@ -113,14 +113,30 @@ calls, and every requested cohort call was hosted with no fallback.
 
 **Conclusion: no default change; the flag stays opt-in.**
 
-Costs:
+Setup, fallback and verification costs are covered in the next section.
 
-- **Setup.** Cohort planning is inside the scorer call and is included in the
-  scorer ms above. Lamarck adds only a stderr reader thread.
-- **Fallback.** None observed (0 fallbacks). A fallback costs a normal
-  directory-mode call plus one stderr line.
-- **Verification.** Under `screen` the winner is verified by the ordinary
-  full-corpus directory-mode promote call, the same call as `off`.
+## Setup, fallback and verification cost
+
+The example `lamarck/examples/scorer_call_cost_bench.rs` was run with `COHORT`
+off and all, alternating, on the same fixture
+([evidence](evidence/scorer-cohort/call-cost.txt)). Its candidates are the
+creature with one neuron bias nudged each.
+
+- **Setup.** The fixed per-call cost (the regression intercept: process start,
+  corpus open and, under cohort mode, building the union plan) was 6 ms with
+  cohort mode against 6–11 ms without, so cohort setup adds no measurable
+  per-call cost at this size. The marginal cost per creature fell from 18 ms to
+  10–11 ms (mean activation ratio 0.758 for these one-bias near-clones).
+- **Fallback.** With a recurrent creature the real scorer printed
+  `[cohort] fallback to directory mode: creature 'baseline' is recurrent (forwardOnly=false)`
+  on every call. Lamarck counted 5 of 5 calls as fallback with that reason and
+  warned that cohort mode was never hosted. A fallback call is an ordinary
+  directory-mode call, decided by the scorer before any training data is read.
+- **Verification.** Under `screen` the winner's acceptance is decided by the
+  same full-corpus directory-mode promote call as `off`, so it costs nothing
+  extra. Under `all` that call is itself a cohort call.
+
+Timings are from a shared container host and indicative only.
 
 ## Outstanding
 
