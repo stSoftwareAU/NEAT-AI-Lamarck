@@ -2962,29 +2962,28 @@ pub fn run_optimisation_cancellable(
         // express a removed synapse (issue #305). They compete as singles
         // below, and only when the full-corpus error did not regress.
         let mut prune_scores: BTreeMap<String, ScoreResult> = BTreeMap::new();
-        let select_scores_owned: Option<BTreeMap<String, ScoreResult>> = config
-            .neutral_prune
-            .then(|| {
-                let mut rest = scores.clone();
-                for (i, candidate) in candidates.iter().enumerate() {
-                    if candidate.provenance.strategy != CandidateStrategy::NeutralPrune {
-                        continue;
-                    }
-                    let stem = format!("candidate-{i:03}");
-                    if let Some(result) = rest.remove(&stem) {
-                        if result.error > baseline.error + config.min_improvement {
-                            log::detail(&format!(
-                                "neutral-prune: {stem} barred, full-corpus error {:.6e} regressed past baseline {:.6e}",
-                                result.error, baseline.error
-                            ));
-                            if let Some(record) = neutral_record.as_mut() {
-                                record.error_regressions += 1;
-                            }
-                        } else {
-                            prune_scores.insert(stem, result);
-                        }
-                    }
+        let mut prune_stems: Vec<String> = Vec::new();
+        let select_scores_owned: Option<BTreeMap<String, ScoreResult>> =
+            config.neutral_prune.then(|| {
+                let (rest, eligible, attempts) = crate::neutral_prune::gate_prune_scores(
+                    &incumbent,
+                    &candidates,
+                    &scores,
+                    &baseline,
+                    config.min_improvement,
+                );
+                for attempt in attempts.iter().filter(|a| a.barred) {
+                    log::detail(&format!(
+                        "neutral-prune: {} barred, full-corpus error regressed by {:.6e}",
+                        attempt.stem, attempt.error_delta
+                    ));
                 }
+                prune_stems = attempts.iter().map(|a| a.stem.clone()).collect();
+                if let Some(record) = neutral_record.as_mut() {
+                    record.error_regressions += attempts.iter().filter(|a| a.barred).count();
+                    record.attempt_outcomes = attempts;
+                }
+                prune_scores = eligible;
                 rest
             });
         let select_scores = select_scores_owned.as_ref().unwrap_or(&scores);
@@ -3397,6 +3396,23 @@ pub fn run_optimisation_cancellable(
             &candidates,
             config.min_improvement,
         );
+
+        // Issue #305: credit a removal that won, and charge the removals their
+        // share of this round's scorer time.
+        if let Some(record) = neutral_record.as_mut() {
+            if accepted
+                && winner_stem
+                    .as_ref()
+                    .is_some_and(|stem| prune_stems.contains(stem))
+            {
+                record.confirmed_improvements += 1;
+            }
+            record.marginal_cost_ms = crate::neutral_prune::marginal_cost_ms(
+                scorer_ms,
+                record.attempts,
+                candidates.len(),
+            );
+        }
 
         // A promote call that omitted the baseline still journals the score the
         // experiment was judged against, so `scores.baseline` means the same

@@ -344,6 +344,80 @@ impl NeutralPruneLedger {
     }
 }
 
+/// What happened to one scored compensated removal (issue #305).
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneAttempt {
+    /// Candidate stem the removal was scored under.
+    pub stem: String,
+    /// The `neutral-prune from->to` mutation label.
+    pub mutation: String,
+    /// Full-corpus error minus the incumbent baseline's error.
+    pub error_delta: f64,
+    /// Full-corpus score minus the incumbent baseline's score.
+    pub score_delta: f64,
+    /// Synapse count minus the incumbent's (the complexity delta).
+    pub synapse_delta: i64,
+    /// True when the full-corpus error regressed and the removal was barred.
+    pub barred: bool,
+}
+
+/// Remove compensated removals from `scores` and split them by the full-corpus
+/// error gate (issue #305).
+///
+/// Returns `(rest, eligible, attempts)`: `rest` is every other score, for the
+/// ordinary combo selection; `eligible` holds the removals whose full-corpus
+/// error did not regress past `baseline.error + min_improvement`, which may
+/// compete only as singles; `attempts` describes every scored removal.
+pub fn gate_prune_scores(
+    incumbent: &CreatureExport,
+    candidates: &[Candidate],
+    scores: &BTreeMap<String, ScoreResult>,
+    baseline: &ScoreResult,
+    min_improvement: f64,
+) -> (
+    BTreeMap<String, ScoreResult>,
+    BTreeMap<String, ScoreResult>,
+    Vec<PruneAttempt>,
+) {
+    let mut rest = scores.clone();
+    let mut eligible = BTreeMap::new();
+    let mut attempts = Vec::new();
+    for (i, candidate) in candidates.iter().enumerate() {
+        if candidate.provenance.strategy != CandidateStrategy::NeutralPrune {
+            continue;
+        }
+        let stem = format!("candidate-{i:03}");
+        let Some(result) = rest.remove(&stem) else {
+            continue;
+        };
+        let barred = result.error.is_nan() || result.error > baseline.error + min_improvement;
+        attempts.push(PruneAttempt {
+            stem: stem.clone(),
+            mutation: candidate.provenance.mutation.clone(),
+            error_delta: result.error - baseline.error,
+            score_delta: result.score - baseline.score,
+            synapse_delta: candidate.creature.synapses.len() as i64
+                - incumbent.synapses.len() as i64,
+            barred,
+        });
+        if !barred {
+            eligible.insert(stem, result);
+        }
+    }
+    (rest, eligible, attempts)
+}
+
+/// The removals' share of a round's scorer time: `scorer_ms × attempts ÷
+/// batch`, zero when nothing was scored.
+pub fn marginal_cost_ms(scorer_ms: u128, attempts: usize, batch: usize) -> u64 {
+    if batch == 0 || attempts == 0 {
+        return 0;
+    }
+    let share = scorer_ms.saturating_mul(attempts.min(batch) as u128) / batch as u128;
+    u64::try_from(share).unwrap_or(u64::MAX)
+}
+
 /// Journal record of the experiment for one experiment round.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -362,6 +436,17 @@ pub struct NeutralPruneRecord {
     pub stale_dropped: usize,
     /// Pruned candidates barred for regressing the full-corpus error.
     pub error_regressions: usize,
+    /// Every scored removal: its error, score and synapse-count deltas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempt_outcomes: Vec<PruneAttempt>,
+    /// Removals accepted as this round's winner: confirmed improvements.
+    #[serde(default)]
+    pub confirmed_improvements: usize,
+    /// The removals' share of this round's scorer time, in milliseconds:
+    /// scorer time × removals scored ÷ candidates scored. Each removal takes an
+    /// ordinary slot, so this is what the follow-ups cost the budget.
+    #[serde(default)]
+    pub marginal_cost_ms: u64,
 }
 
 #[cfg(test)]
@@ -590,5 +675,149 @@ mod tests {
             &stats()[&("input-1".into(), "output-0".into())],
         );
         assert_eq!(r.err(), Some(PruneDecline::Uncompensated));
+    }
+
+    /// Mean squared error of an input→output-only IDENTITY creature over
+    /// `rows` of `(inputs, target)`: a public, self-contained regression scorer.
+    fn regression_error(c: &CreatureExport, rows: &[([f64; 2], f64)]) -> f64 {
+        let out = c.neurons.iter().find(|n| n.uuid == "output-0").unwrap();
+        let mut total = 0.0;
+        for (x, y) in rows {
+            let mut v = out.bias;
+            for syn in &c.synapses {
+                assert_eq!(syn.to_uuid, "output-0", "fixture is input→output only");
+                let i: usize = syn.from_uuid.trim_start_matches("input-").parse().unwrap();
+                v += syn.weight * x[i];
+            }
+            total += (v - y) * (v - y);
+        }
+        total / rows.len() as f64
+    }
+
+    fn scored_on(
+        c: &[(&str, &CreatureExport)],
+        rows: &[([f64; 2], f64)],
+    ) -> BTreeMap<String, ScoreResult> {
+        c.iter()
+            .map(|(k, cr)| (k.to_string(), score(regression_error(cr, rows))))
+            .collect()
+    }
+
+    /// Issue #305 end to end on a synthetic regression: `y = 0.25 + 1.5·x0 +
+    /// 0.4·x1`, where `x0` has a useful nonzero mean (2) and varies. A screen
+    /// subsample with `x0 = 0` makes a material perturbation of the necessary
+    /// `input-0` edge look neutral, so it is hinted and a mean-compensated
+    /// removal is built. The full-corpus gate must bar it and keep the
+    /// incumbent, while journalling the attempt's error and complexity deltas.
+    #[test]
+    fn necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate() {
+        let inc = parse_creature_json(
+            r#"{
+  "input":2,"output":1,"forwardOnly":true,
+  "neurons":[{"type":"output","uuid":"output-0","bias":0.25,"squash":"IDENTITY"}],
+  "synapses":[
+    {"weight":1.5,"fromUUID":"input-0","toUUID":"output-0"},
+    {"weight":0.4,"fromUUID":"input-1","toUUID":"output-0"}
+  ]
+}"#,
+        )
+        .unwrap();
+        let target = |x0: f64, x1: f64| 0.25 + 1.5 * x0 + 0.4 * x1;
+        let full: Vec<([f64; 2], f64)> = [(0.0, 3.0), (2.0, 1.0), (4.0, 2.0)]
+            .into_iter()
+            .map(|(a, b)| ([a, b], target(a, b)))
+            .collect();
+        let screen = vec![full[0]];
+        let mut source = SourceStatsMap::new();
+        source.insert(
+            ("input-0".into(), "output-0".into()),
+            EdgeSourceStats {
+                mean: 2.0,
+                std_dev: (8.0f64 / 3.0).sqrt(),
+            },
+        );
+
+        // A genuinely evaluated single-edge change, neutral on the screen.
+        let probe = cand(&inc, 0, 2.5);
+        let screen_scores = scored_on(
+            &[("baseline", &inc), ("candidate-000", &probe.creature)],
+            &screen,
+        );
+        assert_eq!(screen_scores["candidate-000"].error, 0.0);
+        let hints = detect_neutral_hints(&inc, &[probe], &screen_scores, &source, TOL);
+        assert_eq!(
+            hints.len(),
+            1,
+            "the screen makes the necessary edge look neutral"
+        );
+        assert_eq!(hints[0].from_uuid, "input-0");
+
+        // The removal folds the nonzero mean into the bias: 0.25 + 1.5·2.
+        let pruned = build_prune_candidate(
+            &inc,
+            &hints[0],
+            &source[&("input-0".into(), "output-0".into())],
+        )
+        .unwrap();
+        assert_eq!(pruned.creature.synapses.len(), 1);
+        let bias = pruned.creature.neurons[0].bias;
+        assert!((bias - 3.25).abs() < 1e-12, "bias {bias}");
+
+        // Full corpus: the incumbent is exact, the removal is not.
+        let batch = vec![cand(&inc, 1, 0.4 + 1e-3), pruned];
+        let full_scores = scored_on(
+            &[
+                ("baseline", &inc),
+                ("candidate-000", &batch[0].creature),
+                ("candidate-001", &batch[1].creature),
+            ],
+            &full,
+        );
+        let baseline = full_scores["baseline"].clone();
+        let (rest, eligible, attempts) =
+            gate_prune_scores(&inc, &batch, &full_scores, &baseline, 1e-6);
+        assert!(
+            eligible.is_empty(),
+            "the necessary synapse must not be pruned"
+        );
+        assert!(!rest.contains_key("candidate-001"), "never a combo member");
+        assert!(rest.contains_key("candidate-000"));
+        assert_eq!(attempts.len(), 1);
+        assert!(attempts[0].barred);
+        assert!(attempts[0].error_delta > 1.0, "{:?}", attempts[0]);
+        assert_eq!(attempts[0].synapse_delta, -1);
+        assert!(attempts[0].score_delta < 0.0);
+        // Nothing beats the exact incumbent: it is kept.
+        assert!(
+            crate::combos::collect_improvers_against(&eligible, &baseline, 1e-6).is_empty()
+                && crate::combos::collect_improvers_against(&rest, &baseline, 1e-6).is_empty()
+        );
+    }
+
+    /// A removal that holds its full-corpus error stays eligible and journals
+    /// its complexity delta; marginal cost is the removals' share of the batch.
+    #[test]
+    fn held_removal_is_eligible_and_marginal_cost_is_its_share() {
+        let inc = creature("IDENTITY");
+        let mut pruned = cand(&inc, 0, 1.0);
+        pruned.creature.synapses.remove(2);
+        pruned.provenance.strategy = CandidateStrategy::NeutralPrune;
+        let batch = vec![cand(&inc, 2, 0.6), pruned];
+        let s = scores(&[
+            ("baseline", 1.0),
+            ("candidate-000", 1.1),
+            ("candidate-001", 1.0),
+        ]);
+        let (rest, eligible, attempts) = gate_prune_scores(&inc, &batch, &s, &s["baseline"], 1e-6);
+        assert_eq!(eligible.keys().collect::<Vec<_>>(), vec!["candidate-001"]);
+        assert!(rest.contains_key("candidate-000") && !rest.contains_key("candidate-001"));
+        assert_eq!(attempts.len(), 1);
+        assert!(!attempts[0].barred);
+        assert_eq!(attempts[0].synapse_delta, -1);
+        assert_eq!(attempts[0].error_delta, 0.0);
+
+        assert_eq!(marginal_cost_ms(1200, 3, 12), 300);
+        assert_eq!(marginal_cost_ms(1200, 0, 12), 0);
+        assert_eq!(marginal_cost_ms(1200, 3, 0), 0);
     }
 }
