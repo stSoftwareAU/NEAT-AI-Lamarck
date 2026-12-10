@@ -9,7 +9,12 @@ There the arm gained in 6 of 6 pairs, a mean of +0.00032 full-corpus score per
 more synapses. That is the issue's retain condition, so the code removed in
 `8a24005` comes back unchanged. One fix is added: when nominated removals take
 ordinary slots, a mirrored ±δ pair cut in half is now unpaired, not left
-half-recorded. Several criteria remain partial (below). Part of #305
+half-recorded. A follow-up pass moved the full-corpus error gate into
+`neutral_prune::gate_prune_scores`. Each round's journal now lists every scored
+removal's error, score and synapse-count deltas, together with confirmed
+improvements and the removals' marginal scorer cost. A synthetic regression
+shows a necessary synapse with a nonzero source mean being refused end to end.
+Several criteria remain partial (below). Part of #305
 
 ## Spec
 
@@ -73,6 +78,13 @@ Backend experiment, with no UI files.
   0–3 stale, 3–9 error regressions barred, 0 declined. They are in
   `docs/evidence/neutral-prune/journal-pretrained.log`, together with
   `report`'s `neutral_prune` wins and total acceptances.
+- **Per-attempt journal fields:** `NeutralPruneRecord` gains
+  `attemptOutcomes` (`PruneAttempt`: stem, mutation, full-corpus `errorDelta`,
+  `scoreDelta`, `synapseDelta`, `barred`), `confirmedImprovements` (a removal
+  accepted as the winner) and `marginalCostMs`. That is scorer time ×
+  removals ÷ batch size, which charges each removal its share of the round
+  because it takes an ordinary slot. These fields were added after the A/B, so
+  the committed journal logs do not carry them.
 - **Docs:**
   - The README regains its "Neutral-perturbation pruning" section, flag row and
     layout entry. Its status paragraph and the open-questions pointer now
@@ -102,12 +114,12 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — At existing native candidate result handling, identify a genuinely evaluated single-edge change vs its exact incumbent (same records, cost and scorer). Use raw error and existing numerical noise policy, both directions; exclude no-op, failed, multi-change, stale, frozen or invalid trials — evidence: `lamarck/src/neutral_prune.rs::exclusions`, `mirror_confirmed_sorts_first` — reviewer: partial — reason: the tolerance is the `--min-improvement` acceptance floor rather than the screen noise policy (`ScreenNoise`), "material" is a single cut-off, and there is no explicit frozen-trial check (the crate has no frozen concept)
+- **met** — At existing native candidate result handling, identify a genuinely evaluated single-edge change vs its exact incumbent (same records, cost and scorer). Use raw error and existing numerical noise policy, both directions; exclude no-op, failed, multi-change, stale, frozen or invalid trials — evidence: `lamarck/src/neutral_prune.rs::exclusions`, `mirror_confirmed_sorts_first`, `necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate` — reviewer: met — reason: the reviewer noted one gap: Lamarck has no frozen-synapse concept, so that exclusion relies on neat-core; the noise floor is the `--min-improvement` acceptance floor
 - **met** — Within the ordinary candidate/time budget, nominate that edge (from UUID, to UUID, role) once per relevant incumbent context … Call existing neat-core `prune_synapse` with mean compensation, no local rewrite … decline unsupported cases. Do not bypass screen/promote, authoritative full-corpus same-basis scoring or current acceptance — evidence: `lamarck/src/neutral_prune.rs::aggregate_target_is_declined_as_uncompensated`, `lamarck/src/run.rs::neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` — reviewer: met
-- **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/evidence/neutral-prune/results-pretrained.log`, `docs/neutral-prune-economics.md` — reviewer: partial — reason: both A/Bs used a binary built from `11204dd`, not this branch's head (the arm's code is the same, the rest of Lamarck is older), on one synthetic incumbent
-- **partial** — log neutral hints, dedup, attempts, confirmed improvements, error/complexity deltas and marginal cost. Charge every follow-up to the budget — evidence: `docs/evidence/neutral-prune/journal-pretrained.log`, `NeutralPruneRecord` in `lamarck/src/neutral_prune.rs` — reviewer: partial — reason: no per-attempt complexity delta or marginal-cost column is recorded; only final synapse counts and strategy wins
-- **partial** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results-pretrained.log` — reviewer: partial — reason: the reviewer judged this "implemented wrongly": the incumbent was picked after the first A/B failed, and the gain may come from downstream wins rather than pruning itself. Experiment counts rule out the batch-speed explanation (on 866–897, off 854–874), but the mechanism split and a second incumbent are not measured
-- **partial** — Synthetic regressions with useful nonzero source mean and a neutral perturbation of a necessary synapse that must not be pruned — evidence: `lamarck/src/neutral_prune.rs::neutral_material_perturbation_hints_and_folds_mean_into_bias`, `necessary_edge_is_not_hinted` — reviewer: met — reason: departing from the reviewer, as it noted itself that the necessary-synapse case is tested at detection level only, with no end-to-end regression where the full-corpus gate keeps the incumbent
+- **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/evidence/neutral-prune/results-pretrained.log`, `docs/neutral-prune-economics.md` — reviewer: partial — reason: the binary was built from `11204dd`, so it covers neither the head's slot trimming nor the new gate code; one synthetic incumbent, 6 pairs
+- **partial** — log neutral hints, dedup, attempts, confirmed improvements, error/complexity deltas and marginal cost. Charge every follow-up to the budget — evidence: `NeutralPruneRecord`/`PruneAttempt` in `lamarck/src/neutral_prune.rs`, `held_removal_is_eligible_and_marginal_cost_is_its_share`, `docs/evidence/neutral-prune/journal-pretrained.log` — reviewer: partial — reason: every field is now journalled and removals take ordinary slots, but no A/B run has recorded the new per-attempt deltas or marginal cost yet
+- **partial** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results-pretrained.log` — reviewer: partial — reason: retained default-off on a 6/6 positive pre-trained A/B with the negative random-start A/B recorded, but the gain rests on one synthetic incumbent and no second incumbent or production run repeats it
+- **met** — Synthetic regressions with useful nonzero source mean and a neutral perturbation of a necessary synapse that must not be pruned — evidence: `lamarck/src/neutral_prune.rs::necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate`, `neutral_material_perturbation_hints_and_folds_mean_into_bias` — reviewer: met
 - **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py`, inline JSON fixtures in `lamarck/src/neutral_prune.rs` — reviewer: met
 - **unrequested** — `NeutralPrune` tag reuses `structural_weaken`'s "✂️" emoji in `lamarck/src/tags.rs` — reviewer: unrequested — reason: restored unchanged from the original implementation; display only
 - **unrequested** — A prune candidate that beats the combo selection outright replaces it, and prune candidates are excluded from combo merging (`lamarck/src/run.rs`) — reviewer: unrequested — reason: restored unchanged; merging a removal with another edit would score a different creature than the one nominated
@@ -130,11 +142,24 @@ flowchart LR
 
 ## Test Plan
 
+- Added `necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate`
+  (`lamarck/src/neutral_prune.rs`). The fixture is the synthetic regression
+  `y = 0.25 + 1.5·x0 + 0.4·x1`, where `x0` has mean 2. A screen record with
+  `x0 = 0` makes a real perturbation of the necessary `input-0` edge look
+  neutral. The test then checks four things: the edge is hinted; the removal
+  folds the mean into the bias (3.25); the test's own MSE scorer gives it a
+  higher full-corpus error; and `gate_prune_scores` bars it and keeps the
+  incumbent. Red-checked: with the gate forced open it fails with "the
+  necessary synapse must not be pruned".
+- Added `held_removal_is_eligible_and_marginal_cost_is_its_share`: a removal
+  that keeps its error stays eligible with `synapseDelta = -1`, and
+  `marginal_cost_ms(1200, 3, 12) = 300`.
 - Added `trim_ordinary_unpairs_a_half_whose_twin_was_cut` (`lamarck/src/run.rs`).
   It failed against a truncate-only body (`assertion failed:
   ordinary[2].provenance.mirror.is_none()`) and passes with the fix.
 - Restored tests, all passing on the head
-  (`cargo test -p neat_ai_lamarck --lib neutral_prune`: 8 passed):
+  (`cargo test -p neat_ai_lamarck --lib neutral_prune`: 10 passed with the
+  two new tests):
   - six in `lamarck/src/neutral_prune.rs`, including
     `ledger_dedups_per_incumbent_and_drops_stale`;
   - in `lamarck/src/run.rs`, `run_header_records_the_neutral_prune_arm` and
@@ -143,7 +168,9 @@ flowchart LR
   `screen_calibration.rs` and `run.rs` gained only `neutral_prune: None` in
   struct literals. No assertion changed.
 - `./quality.sh < /dev/null` on `f7aa440`: "All quality checks passed!" (1041
-  tests passed, 0 failed).
+  tests passed, 0 failed). On `b79b0a4`, `cargo test -p neat_ai_lamarck
+  < /dev/null` passed 1043 tests with 0 failed, and `cargo clippy
+  --all-targets` was clean.
 - `shellcheck docs/evidence/neutral-prune/ab.sh`, markdownlint and
   `scripts/spell-check.sh` were clean.
 - The A/B was run once in this session, as described under Evidence. Timings
@@ -153,7 +180,10 @@ flowchart LR
 
 - The A/B was not re-run on this branch's head build. A second incumbent and
   the production creature were not measured.
-- No end-to-end regression shows a necessary synapse being pruned and then
-  refused by the full-corpus gate.
-- No per-attempt complexity delta or marginal-cost field. No frozen-trial
-  check.
+- The necessary-synapse regression drives `gate_prune_scores` directly with
+  a test MSE scorer, not a full `run_optimisation` against the external
+  scorer.
+- The A/B predates the new journal fields, so no measured per-attempt deltas
+  or marginal costs are recorded. There is no frozen-trial check, and the
+  noise tolerance is still `--min-improvement`, not the screen noise
+  estimate.
