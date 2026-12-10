@@ -18,6 +18,7 @@ use crate::neighbourhood::NeighbourhoodLimits;
 use crate::observations::{DEFAULT_QUICK_SAMPLE_RECORDS, StatsMode};
 use crate::promote_gate::{DEFAULT_SCREEN_PROMOTE_SIGMA_K, PromoteGate, PromoteGateMode};
 use crate::scale::ScaleBudgetMode;
+use crate::scorer::ScorerCohortMode;
 use crate::screen_thresholds::{
     DEFAULT_SCREEN_CONTROL_RATE, ScreenThresholdMode, ScreenThresholdPolicy,
 };
@@ -341,6 +342,14 @@ pub struct LamarckConfig {
     /// Resident-footprint ceiling in bytes, enforced by eviction. `0` disables
     /// the ceiling; the entry cap still bounds the cache.
     pub failed_cache_max_bytes: usize,
+    /// Whether Lamarck asks the scorer to host a batch as one cohort
+    /// (`--scorer-cohort`, issue #306).
+    ///
+    /// Opt-in: [`ScorerCohortMode::Off`] is today's directory mode on every
+    /// call and the arm the cohort modes are measured against. The mode only
+    /// selects which scorer code path produces the numbers; it is carried here
+    /// so the run header can record the arm.
+    pub scorer_cohort: ScorerCohortMode,
 }
 
 impl LamarckConfig {
@@ -667,6 +676,7 @@ impl Default for LamarckConfig {
             failed_cache_stand_down_margin_ms: DEFAULT_CACHE_STAND_DOWN_MARGIN_MS,
             failed_cache_stand_down_window: DEFAULT_CACHE_STAND_DOWN_WINDOW,
             failed_cache_max_bytes: DEFAULT_CACHE_MAX_RESIDENT_BYTES,
+            scorer_cohort: ScorerCohortMode::Off,
         }
     }
 }

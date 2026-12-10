@@ -4,12 +4,14 @@ use crate::config::DEFAULT_MIN_IMPROVEMENT;
 use crate::log;
 use crate::promote_gate::PromoteGate;
 use crate::scorer_cost::{ScorerCallPhase, ScorerCallRecord};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Parsed fields from a scorer result object.
@@ -94,11 +96,233 @@ pub trait DirectoryScorer {
     ) -> Result<BTreeMap<String, ScoreResult>, ScorerError>;
 }
 
+/// When Lamarck asks the scorer to host a batch as one cohort (`--cohort`).
+///
+/// The acceptance policy is never changed by any mode: it only selects which
+/// scorer code path produces the numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[value(rename_all = "kebab-case")]
+pub enum ScorerCohortMode {
+    /// Today's directory mode on every call (default).
+    #[default]
+    Off,
+    /// `--cohort` only on screen subsample calls (`sample.is_subsample()`), so
+    /// promote, Phase-0 and every full-corpus call that decides acceptance stay
+    /// on today's directory path (exact cohort ranking for the screen, ordinary
+    /// full-corpus verification of the winner).
+    Screen,
+    /// `--cohort` on every call.
+    All,
+}
+
+impl ScorerCohortMode {
+    /// Stable lower-case label (matches the CLI value).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Screen => "screen",
+            Self::All => "all",
+        }
+    }
+
+    /// Whether a call with `sample` should request `--cohort`.
+    pub fn applies_to(self, sample: ScoreSample) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Screen => sample.is_subsample(),
+            Self::All => true,
+        }
+    }
+}
+
+/// How the scorer handled one call that requested `--cohort`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CohortPath {
+    /// The scorer hosted the batch as one cohort.
+    Hosted {
+        /// Creatures hosted, when parseable.
+        creatures: Option<u64>,
+        /// Union neuron activations over directory-mode activations, when parseable.
+        activation_ratio: Option<f64>,
+    },
+    /// The scorer declined and scored on the ordinary directory path.
+    Fallback {
+        /// The scorer's stated reason.
+        reason: String,
+    },
+    /// Cohort was requested and the call succeeded, but no `[cohort]` line appeared.
+    Unreported,
+}
+
+fn leading_u64(text: &str) -> Option<u64> {
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+fn parse_hosted_tail(rest: &str) -> CohortPath {
+    // `{creatures} creatures: {union} neuron activations per record (directory mode {standalone}, ...`
+    let creatures = leading_u64(rest.trim_start());
+    let union = rest
+        .split_once("creatures:")
+        .and_then(|(_, tail)| leading_u64(tail.trim_start()));
+    let standalone = rest
+        .split_once("(directory mode ")
+        .and_then(|(_, tail)| leading_u64(tail));
+    let activation_ratio = match (union, standalone) {
+        (Some(u), Some(s)) if s > 0 => Some(u as f64 / s as f64),
+        _ => None,
+    };
+    CohortPath::Hosted {
+        creatures,
+        activation_ratio,
+    }
+}
+
+/// Parse one scorer stderr line; `None` when it is not a cohort status line.
+pub fn parse_cohort_line(line: &str) -> Option<CohortPath> {
+    let rest = line.trim().strip_prefix("[cohort]")?.trim_start();
+    if let Some(reason) = rest.strip_prefix("fallback to directory mode:") {
+        return Some(CohortPath::Fallback {
+            reason: reason.trim().to_string(),
+        });
+    }
+    rest.strip_prefix("hosted").map(parse_hosted_tail)
+}
+
+/// Classify a successful `--cohort` call from its captured stderr lines.
+pub fn parse_cohort_path<S: AsRef<str>>(lines: &[S]) -> CohortPath {
+    lines
+        .iter()
+        .find_map(|line| parse_cohort_line(line.as_ref()))
+        .unwrap_or(CohortPath::Unreported)
+}
+
+/// Running tally of how `--cohort` requests were served.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CohortTally {
+    /// Calls that passed `--cohort`.
+    pub requested_calls: u64,
+    /// Successful calls the scorer hosted as a cohort.
+    pub hosted_calls: u64,
+    /// Successful calls the scorer scored on the directory path instead.
+    pub fallback_calls: u64,
+    /// Successful calls with no `[cohort]` status line (never counted as hosted).
+    pub unreported_calls: u64,
+    /// Calls that failed (non-zero exit, e.g. a scorer too old for `--cohort`).
+    pub failed_calls: u64,
+    /// Fallback calls by the scorer's stated reason.
+    pub fallback_reasons: BTreeMap<String, u64>,
+    /// Mean union/directory activation ratio over hosted calls with a parsed ratio.
+    pub mean_activation_ratio: Option<f64>,
+    #[serde(skip)]
+    ratio_sum: f64,
+    #[serde(skip)]
+    ratio_count: u64,
+}
+
+impl CohortTally {
+    fn record_failure(&mut self) {
+        self.requested_calls += 1;
+        self.failed_calls += 1;
+    }
+
+    fn record(&mut self, path: &CohortPath) {
+        self.requested_calls += 1;
+        match path {
+            CohortPath::Hosted {
+                activation_ratio, ..
+            } => {
+                self.hosted_calls += 1;
+                if let Some(ratio) = activation_ratio {
+                    self.ratio_sum += ratio;
+                    self.ratio_count += 1;
+                    self.mean_activation_ratio = Some(self.ratio_sum / self.ratio_count as f64);
+                }
+            }
+            CohortPath::Fallback { reason } => {
+                self.fallback_calls += 1;
+                *self.fallback_reasons.entry(reason.clone()).or_insert(0) += 1;
+            }
+            CohortPath::Unreported => self.unreported_calls += 1,
+        }
+    }
+
+    /// One-line human summary for the end of a run.
+    pub fn summary_line(&self, mode: ScorerCohortMode) -> String {
+        let ratio = self
+            .mean_activation_ratio
+            .map_or_else(|| "n/a".to_string(), |r| format!("{r:.4}x"));
+        let mut line = format!(
+            "scorer cohort mode {}: {} requested, {} hosted, {} fallback, {} unreported, {} failed; mean activation ratio {ratio}",
+            mode.label(),
+            self.requested_calls,
+            self.hosted_calls,
+            self.fallback_calls,
+            self.unreported_calls,
+            self.failed_calls,
+        );
+        if !self.fallback_reasons.is_empty() {
+            let reasons: Vec<String> = self
+                .fallback_reasons
+                .iter()
+                .map(|(reason, n)| format!("{reason} (x{n})"))
+                .collect();
+            line.push_str(&format!("; fallback reasons: {}", reasons.join("; ")));
+        }
+        line
+    }
+}
+
 /// Invoke the real `rust_scorer` binary.
 #[derive(Debug, Clone)]
 pub struct ExternalScorer {
     /// Path to the scorer binary.
     pub binary: PathBuf,
+    /// When to request the scorer's `--cohort` mode.
+    pub cohort: ScorerCohortMode,
+    tally: Arc<Mutex<CohortTally>>,
+}
+
+impl ExternalScorer {
+    /// A scorer using directory mode on every call.
+    pub fn new(binary: impl Into<PathBuf>) -> Self {
+        Self {
+            binary: binary.into(),
+            cohort: ScorerCohortMode::Off,
+            tally: Arc::new(Mutex::new(CohortTally::default())),
+        }
+    }
+
+    /// Select when `--cohort` is requested.
+    #[must_use]
+    pub fn with_cohort(mut self, mode: ScorerCohortMode) -> Self {
+        self.cohort = mode;
+        self
+    }
+
+    /// Snapshot of how `--cohort` requests have been served so far.
+    pub fn cohort_tally(&self) -> CohortTally {
+        self.tally
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn with_tally(&self, f: impl FnOnce(&mut CohortTally)) {
+        let mut guard = self
+            .tally
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut guard);
+    }
+}
+
+/// Error for a scorer that exited non-zero.
+fn exit_error(output: &std::process::Output) -> ScorerError {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    ScorerError::Process(format!("scorer exited {}: stdout={stdout}", output.status))
 }
 
 impl DirectoryScorer for ExternalScorer {
@@ -110,27 +334,99 @@ impl DirectoryScorer for ExternalScorer {
     ) -> Result<BTreeMap<String, ScoreResult>, ScorerError> {
         // Full corpus: locked two-arg form (no --gpu / --cost).
         // Screen subsample: add --sample-rate / --sample-phase only (issue #24).
+        let use_cohort = self.cohort.applies_to(sample);
         let mut cmd = Command::new(&self.binary);
+        if use_cohort {
+            cmd.arg("--cohort");
+        }
         if sample.is_subsample() {
             cmd.arg("--sample-rate")
                 .arg(format!("{}", sample.rate))
                 .arg("--sample-phase")
                 .arg(sample.phase.to_string());
         }
-        let output = cmd
-            .arg(candidates_dir)
-            .arg(training_data)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(|e| ScorerError::Process(format!("failed to spawn scorer: {e}")))?;
-        if !output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            return Err(ScorerError::Process(format!(
-                "scorer exited {}: stdout={stdout}",
-                output.status
-            )));
+        cmd.arg(candidates_dir).arg(training_data);
+        if !use_cohort {
+            let output = cmd
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .output()
+                .map_err(|e| ScorerError::Process(format!("failed to spawn scorer: {e}")))?;
+            if !output.status.success() {
+                return Err(exit_error(&output));
+            }
+            return parse_scorer_stdout(&output.stdout);
         }
+
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                self.with_tally(CohortTally::record_failure);
+                ScorerError::Process(format!("failed to spawn scorer: {e}"))
+            })?;
+        let stderr = child.stderr.take();
+        let reader = std::thread::spawn(move || {
+            let mut cohort_lines = Vec::new();
+            let mut read_error = None;
+            if let Some(stderr) = stderr {
+                let mut reader = BufReader::new(stderr);
+                let mut buf = Vec::new();
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            let text = String::from_utf8_lossy(&buf);
+                            let line = text.trim_end_matches(['\n', '\r']);
+                            eprintln!("{line}");
+                            if line.starts_with("[cohort]") {
+                                cohort_lines.push(line.to_string());
+                            }
+                        }
+                        Err(e) => {
+                            read_error = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            (cohort_lines, read_error)
+        });
+        let output = child.wait_with_output();
+        let cohort_lines = match reader.join() {
+            Ok((lines, read_error)) => {
+                if let Some(reason) = read_error {
+                    log::warn(&format!(
+                        "failed reading scorer stderr ({reason}); the [cohort] path may be unknown"
+                    ));
+                }
+                lines
+            }
+            Err(_) => {
+                log::warn(
+                    "scorer stderr reader panicked; the cohort path is unknown for this call",
+                );
+                Vec::new()
+            }
+        };
+        let output = output.map_err(|e| {
+            self.with_tally(CohortTally::record_failure);
+            ScorerError::Process(format!("failed to wait for scorer: {e}"))
+        })?;
+        if !output.status.success() {
+            self.with_tally(CohortTally::record_failure);
+            return Err(exit_error(&output));
+        }
+        let path = parse_cohort_path(&cohort_lines);
+        if path == CohortPath::Unreported {
+            log::warn(
+                "scorer was asked for --cohort but printed no [cohort] status line; \
+                 not counting this call as hosted",
+            );
+        }
+        self.with_tally(|t| t.record(&path));
         parse_scorer_stdout(&output.stdout)
     }
 }
@@ -646,6 +942,239 @@ mod tests {
             select_winner(&map, 1e-6).unwrap_err(),
             ScorerError::Missing(_)
         ));
+    }
+
+    #[cfg(unix)]
+    mod cohort_stub {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        const JSON: &str = r#"{"baseline":{"score":0.5,"error":0.5,"complexityPenalty":0.0},"candidate-000":{"score":0.6,"error":0.4}}"#;
+
+        // Serialise stubs: a fork inheriting another test's open write fd causes ETXTBSY on exec.
+        static STUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        struct Stub {
+            _lock: std::sync::MutexGuard<'static, ()>,
+            _dir: tempfile::TempDir,
+            bin: PathBuf,
+            argv: PathBuf,
+        }
+
+        impl Stub {
+            fn new(stderr_line: Option<&str>, reject_cohort: bool) -> Self {
+                Self::with_prefix(stderr_line, reject_cohort, "")
+            }
+
+            fn with_prefix(
+                stderr_line: Option<&str>,
+                reject_cohort: bool,
+                script_prefix: &str,
+            ) -> Self {
+                let lock = STUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+                let dir = tempfile::tempdir().unwrap();
+                let bin = dir.path().join("stub_scorer.sh");
+                let argv = dir.path().join("argv.txt");
+                let mut script = String::from("#!/bin/sh\n");
+                script.push_str(&format!(
+                    "for a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n",
+                    argv.display()
+                ));
+                if reject_cohort {
+                    script.push_str(
+                        "for a in \"$@\"; do if [ \"$a\" = \"--cohort\" ]; then exit 2; fi; done\n",
+                    );
+                }
+                script.push_str(script_prefix);
+                if let Some(line) = stderr_line {
+                    script.push_str(&format!("printf '%s\\n' '{line}' >&2\n"));
+                }
+                script.push_str(&format!("printf '%s' '{JSON}'\n"));
+                fs::write(&bin, script).unwrap();
+                fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+                Self {
+                    _lock: lock,
+                    _dir: dir,
+                    bin,
+                    argv,
+                }
+            }
+
+            fn args(&self) -> Vec<String> {
+                fs::read_to_string(&self.argv)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_string)
+                    .collect()
+            }
+        }
+
+        const HOSTED: &str = "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 200, 0.2500x)";
+        const FALLBACK_REASON: &str = "creature c001 is recurrent (forwardOnly: false)";
+
+        #[test]
+        fn off_never_passes_cohort() {
+            let stub = Stub::new(None, false);
+            let scorer = ExternalScorer::new(&stub.bin);
+            let out = scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap();
+            assert_eq!(out.len(), 2);
+            assert!(!stub.args().iter().any(|a| a == "--cohort"));
+            assert_eq!(scorer.cohort_tally().requested_calls, 0);
+        }
+
+        #[test]
+        fn all_hosted_is_tallied() {
+            let stub = Stub::new(Some(HOSTED), false);
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::All);
+            let out = scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap();
+            assert_eq!(out["candidate-000"].score, 0.6);
+            let args = stub.args();
+            assert_eq!(args.first().map(String::as_str), Some("--cohort"));
+            assert_eq!(args[args.len() - 2], "/d/creatures");
+            assert_eq!(args[args.len() - 1], "/d/data");
+            let tally = scorer.cohort_tally();
+            assert_eq!(tally.requested_calls, 1);
+            assert_eq!(tally.hosted_calls, 1);
+            assert_eq!(tally.fallback_calls, 0);
+            assert!((tally.mean_activation_ratio.unwrap() - 40.0 / 120.0).abs() < 1e-12);
+        }
+
+        #[test]
+        fn non_utf8_stderr_does_not_stop_the_reader() {
+            let stub = Stub::with_prefix(Some(HOSTED), false, "printf '\\377\\376\\n' >&2\n");
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::All);
+            scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap();
+            assert_eq!(scorer.cohort_tally().hosted_calls, 1);
+        }
+
+        #[test]
+        fn all_fallback_is_tallied_with_reason() {
+            let line = format!("[cohort] fallback to directory mode: {FALLBACK_REASON}");
+            let stub = Stub::new(Some(&line), false);
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::All);
+            let out = scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap();
+            assert_eq!(out.len(), 2);
+            let tally = scorer.cohort_tally();
+            assert_eq!(tally.fallback_calls, 1);
+            assert_eq!(tally.hosted_calls, 0);
+            assert_eq!(tally.fallback_reasons.get(FALLBACK_REASON), Some(&1));
+        }
+
+        #[test]
+        fn all_without_cohort_line_is_unreported() {
+            let stub = Stub::new(None, false);
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::All);
+            scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap();
+            let tally = scorer.cohort_tally();
+            assert_eq!(tally.unreported_calls, 1);
+            assert_eq!(tally.hosted_calls, 0);
+            assert_eq!(tally.requested_calls, 1);
+        }
+
+        #[test]
+        fn screen_only_applies_to_subsample_calls() {
+            let stub = Stub::new(Some(HOSTED), false);
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::Screen);
+            let sample = ScoreSample {
+                rate: 0.05,
+                phase: 3,
+            };
+            scorer
+                .score_directory_sampled(Path::new("/d/creatures"), Path::new("/d/data"), sample)
+                .unwrap();
+            let args = stub.args();
+            assert_eq!(args.first().map(String::as_str), Some("--cohort"));
+            assert!(args.iter().any(|a| a == "--sample-rate"));
+            assert!(args.iter().any(|a| a == "--sample-phase"));
+            assert_eq!(scorer.cohort_tally().requested_calls, 1);
+
+            drop(stub); // release STUB_LOCK before building a second stub
+            let full_stub = Stub::new(Some(HOSTED), false);
+            let full = ExternalScorer::new(&full_stub.bin).with_cohort(ScorerCohortMode::Screen);
+            full.score_directory_sampled(
+                Path::new("/d/creatures"),
+                Path::new("/d/data"),
+                ScoreSample::full(),
+            )
+            .unwrap();
+            assert!(!full_stub.args().iter().any(|a| a == "--cohort"));
+            assert_eq!(full.cohort_tally().requested_calls, 0);
+        }
+
+        #[test]
+        fn old_scorer_fails_loudly() {
+            let stub = Stub::new(None, true);
+            let scorer = ExternalScorer::new(&stub.bin).with_cohort(ScorerCohortMode::All);
+            let err = scorer
+                .score_directory(Path::new("/d/creatures"), Path::new("/d/data"))
+                .unwrap_err();
+            match err {
+                ScorerError::Process(msg) => assert!(msg.contains("exit status: 2"), "{msg}"),
+                other => panic!("unexpected error: {other:?}"),
+            }
+            let tally = scorer.cohort_tally();
+            assert_eq!(tally.failed_calls, 1);
+            assert_eq!(tally.hosted_calls, 0);
+        }
+    }
+
+    #[test]
+    fn cohort_parser_reads_hosted_line() {
+        let path = parse_cohort_path(&[
+            "noise",
+            "[cohort] hosted 3 creatures: 40 neuron activations per record (directory mode 120, 0.3333x), 50 synapses per record (directory mode 200, 0.2500x)",
+        ]);
+        match path {
+            CohortPath::Hosted {
+                creatures,
+                activation_ratio,
+            } => {
+                assert_eq!(creatures, Some(3));
+                assert!((activation_ratio.unwrap() - 40.0 / 120.0).abs() < 1e-12);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cohort_parser_tolerates_mangled_hosted_tail() {
+        assert_eq!(
+            parse_cohort_line("[cohort] hosted 3 creatures: lots"),
+            Some(CohortPath::Hosted {
+                creatures: Some(3),
+                activation_ratio: None
+            })
+        );
+    }
+
+    #[test]
+    fn cohort_parser_ignores_unrelated_lines() {
+        assert_eq!(parse_cohort_line("loading corpus"), None);
+        assert_eq!(
+            parse_cohort_path(&["loading corpus"]),
+            CohortPath::Unreported
+        );
+    }
+
+    #[test]
+    fn cohort_mode_parses_from_cli_values() {
+        use clap::ValueEnum;
+        assert_eq!(ScorerCohortMode::default(), ScorerCohortMode::Off);
+        assert_eq!(
+            ScorerCohortMode::from_str("screen", false),
+            Ok(ScorerCohortMode::Screen)
+        );
+        assert!(ScorerCohortMode::from_str("bogus", false).is_err());
     }
 
     #[test]

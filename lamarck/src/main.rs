@@ -21,8 +21,8 @@ use neat_ai_lamarck::{
     DEFAULT_FOCUS_NEIGHBOURHOOD_NEURONS, DEFAULT_FOCUS_NEIGHBOURHOOD_RADIUS,
     DEFAULT_FOLLOWUP_CANDIDATES, DEFAULT_FOLLOWUP_EXPERIMENTS, DEFAULT_MIN_IMPROVEMENT,
     DEFAULT_SCREEN_PROMOTE_SIGMA_K, DEFAULT_SCREEN_PROMOTE_THRESHOLD, DEFAULT_SCREEN_SAMPLE_RATE,
-    DEFAULT_TIMEOUT_SECONDS, ExternalScorer, LamarckConfig, PromoteGateMode, print_run_summary,
-    report_from_journal, run_optimisation_cancellable,
+    DEFAULT_TIMEOUT_SECONDS, ExternalScorer, LamarckConfig, PromoteGateMode, ScorerCohortMode,
+    print_run_summary, report_from_journal, run_optimisation_cancellable,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -151,6 +151,20 @@ struct Cli {
     /// Path to the `rust_scorer` binary.
     #[arg(long, default_value = "rust_scorer")]
     scorer: PathBuf,
+
+    /// When to ask the scorer to host a batch as one cohort (`--cohort`).
+    ///
+    /// `off` (default) uses directory mode on every call. `screen` passes
+    /// `--cohort` only on screen subsample calls; promote, Phase-0 and every
+    /// full-corpus call that decides acceptance stay on directory mode. `all`
+    /// passes `--cohort` on every call. Acceptance policy is unchanged by any
+    /// mode. Needs scorer v1.1.117 or newer: an older scorer fails the call
+    /// loudly on the unknown flag. The scorer hosts only MSE/RMSE cost,
+    /// forward-only creatures, no HYPOT/HYPOTv2/MEAN squash, a union of at most
+    /// 65 536 nodes, on CPU; otherwise it falls back to directory mode, which
+    /// Lamarck records and reports at the end of the run.
+    #[arg(long, value_enum, default_value_t = ScorerCohortMode::Off)]
+    scorer_cohort: ScorerCohortMode,
 
     /// Output directory for best.json / experiments.jsonl.
     #[arg(long, default_value = ".")]
@@ -578,6 +592,7 @@ fn main() -> ExitCode {
         failed_cache_stand_down_margin_ms: cli.failed_cache_stand_down_margin_ms,
         failed_cache_stand_down_window: cli.failed_cache_stand_down_window,
         failed_cache_max_bytes: cli.failed_cache_max_bytes,
+        scorer_cohort: cli.scorer_cohort,
     };
 
     // Fail before spawning the scorer rather than deep inside the run.
@@ -620,7 +635,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let scorer = ExternalScorer { binary: cli.scorer };
+    let cohort_mode = config.scorer_cohort;
+    let scorer = ExternalScorer::new(cli.scorer).with_cohort(cohort_mode);
 
     // SIGINT/SIGTERM must stop the run gracefully (issue #72): the loop polls
     // the token, so the final best.json stamp and run summary still happen. A
@@ -633,7 +649,17 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    match run_optimisation_cancellable(&config, &scorer, &cancel) {
+    let outcome = run_optimisation_cancellable(&config, &scorer, &cancel);
+    if cohort_mode != ScorerCohortMode::Off {
+        let tally = scorer.cohort_tally();
+        neat_ai_lamarck::log::info(&tally.summary_line(cohort_mode));
+        if tally.requested_calls > 0 && tally.hosted_calls == 0 {
+            neat_ai_lamarck::log::warn(
+                "--scorer-cohort was requested but the scorer never hosted a cohort; every call used directory mode or failed",
+            );
+        }
+    }
+    match outcome {
         Ok(result) => {
             print_run_summary(&result);
             if result.experiments > 0 && result.scorer_successes == 0 {

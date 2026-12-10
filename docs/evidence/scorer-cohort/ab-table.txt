@@ -1,0 +1,15 @@
+seed   arm          wall_s    score/wall-hr   hosted  fallback
+1      off              79      0.000249029        0         0
+        
+1      screen           79      0.000249029        8         0
+        ● scorer cohort mode screen: 8 requested, 8 hosted, 0 fallback, 0 unreported, 0 failed; mean activation ratio 0.2642x
+1      all              79       0.00024903       17         0
+        ● scorer cohort mode all: 17 requested, 17 hosted, 0 fallback, 0 unreported, 0 failed; mean activation ratio 0.3241x
+2      off              77      0.000195194        0         0
+        
+2      screen           79      0.000184643       14         0
+        ● scorer cohort mode screen: 14 requested, 14 hosted, 0 fallback, 0 unreported, 0 failed; mean activation ratio 0.1230x
+2      all              76      0.000195194       27         0
+        ● scorer cohort mode all: 27 requested, 27 hosted, 0 fallback, 0 unreported, 0 failed; mean activation ratio 0.1814x
+
+All requested arms finished under /tmp/ab306/out
