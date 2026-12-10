@@ -2395,7 +2395,10 @@ pub fn run_optimisation_cancellable(
                         ordinary.push(candidate);
                     }
                 }
-                ordinary.truncate(config.candidates.saturating_sub(pruned.len()));
+                trim_ordinary_keeping_pairs_honest(
+                    &mut ordinary,
+                    config.candidates.saturating_sub(pruned.len()),
+                );
                 log::detail(&format!(
                     "neutral-prune: {} compensated removal(s) take ordinary slot(s)",
                     pruned.len()
@@ -3804,16 +3807,6 @@ struct ScorerFailure<'a> {
     pending_cache_rebuild_ms: &'a mut Option<u128>,
 }
 
-/// Apply the one scorer-batch-failure policy (issue #139).
-///
-/// Increments the consecutive-failure counter, warns, dampens every focus,
-/// journals an unaccepted record, deletes work dirs unless `--preserve-losers`,
-/// and aborts once `max_consecutive` is hit. A scorer crash is not mutation
-/// evidence, so nothing is inserted into the failed-candidate cache — but
-/// work the cache already saved this experiment is still accounted.
-///
-/// Accept-verification failures stay on their own path: they do not journal a
-/// rejected experiment or `continue`.
 /// Detect neutral hints in a scored batch and nominate compensated removals for
 /// the next one (issue #305).
 #[allow(clippy::too_many_arguments)]
@@ -3856,6 +3849,37 @@ fn observe_neutral_batch(
     }
 }
 
+/// Cut `ordinary` to `keep` and unpair any kept half whose twin was cut, so a
+/// half without its twin in the batch carries `mirror: None` (issues #305, #203).
+fn trim_ordinary_keeping_pairs_honest(ordinary: &mut Vec<Candidate>, keep: usize) {
+    let cut = ordinary.split_off(keep.min(ordinary.len()));
+    for candidate in ordinary.iter_mut() {
+        let Some(pair) = candidate.provenance.mirror.as_ref() else {
+            continue;
+        };
+        let twin_cut = cut.iter().any(|other| {
+            other
+                .provenance
+                .mirror
+                .as_ref()
+                .is_some_and(|o| o.axis == pair.axis && o.role != pair.role)
+        });
+        if twin_cut {
+            candidate.provenance.mirror = None;
+        }
+    }
+}
+
+/// Apply the one scorer-batch-failure policy (issue #139).
+///
+/// Increments the consecutive-failure counter, warns, dampens every focus,
+/// journals an unaccepted record, deletes work dirs unless `--preserve-losers`,
+/// and aborts once `max_consecutive` is hit. A scorer crash is not mutation
+/// evidence, so nothing is inserted into the failed-candidate cache — but
+/// work the cache already saved this experiment is still accounted.
+///
+/// Accept-verification failures stay on their own path: they do not journal a
+/// rejected experiment or `continue`.
 fn handle_scorer_failure(failure: ScorerFailure<'_>) -> Result<(), String> {
     *failure.consecutive += 1;
     log::warn(&format!("{}: {}", failure.warn_label, failure.err));
@@ -7123,6 +7147,31 @@ mod tests {
                 },
             })
             .collect()
+    }
+
+    /// Issue #305 / #203: cutting between a pair's halves must not leave the
+    /// kept half claiming a twin that is no longer in the batch.
+    #[test]
+    fn trim_ordinary_unpairs_a_half_whose_twin_was_cut() {
+        let pair = |axis: &str, delta: f64, role: crate::mirror::MirrorRole| {
+            Some(crate::mirror::MirrorPair {
+                axis: axis.to_string(),
+                delta,
+                role,
+            })
+        };
+        let mut ordinary = candidates_for(&["a", "a", "b", "b"]);
+        ordinary[0].provenance.mirror = pair("x", 0.1, crate::mirror::MirrorRole::Original);
+        ordinary[1].provenance.mirror = pair("x", -0.1, crate::mirror::MirrorRole::Mirror);
+        ordinary[2].provenance.mirror = pair("y", 0.1, crate::mirror::MirrorRole::Original);
+        ordinary[3].provenance.mirror = pair("y", -0.1, crate::mirror::MirrorRole::Mirror);
+
+        trim_ordinary_keeping_pairs_honest(&mut ordinary, 3);
+
+        assert_eq!(ordinary.len(), 3);
+        assert!(ordinary[0].provenance.mirror.is_some());
+        assert!(ordinary[1].provenance.mirror.is_some());
+        assert!(ordinary[2].provenance.mirror.is_none());
     }
 
     /// Issue #109: each focus is judged on its own candidates, never on the
