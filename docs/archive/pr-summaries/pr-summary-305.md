@@ -14,7 +14,9 @@ half-recorded. A follow-up pass moved the full-corpus error gate into
 removal's error, score and synapse-count deltas, together with confirmed
 improvements and the removals' marginal scorer cost. A synthetic regression
 shows a necessary synapse with a nonzero source mean being refused end to end.
-Several criteria remain partial (below). Part of #305
+A synapse the creature file marks `frozen`, or one touching a `frozen` neuron,
+is now never hinted or removed. Several criteria remain partial (below). Part
+of #305
 
 ## Spec
 
@@ -41,6 +43,16 @@ Several criteria remain partial (below). Part of #305
   acceptances were higher in `on` (36–81 against 24–45), while `neutral_prune`
   itself won only 2–4 times per run. So part of the gain is downstream of the
   pruned incumbents, and the mechanism split is not measured.
+- Frozen edges: `CreatureExport` carries no `frozen` flag and neat-core
+  v0.31.11's `prune_synapse` has no frozen check, so Lamarck reads the flags
+  itself. `neutral_prune::FrozenEdges::from_creature_json` takes the `frozen`
+  keys on `neurons[]` and `synapses[]` from the input creature's raw JSON (the
+  same keys neat-core's compaction tags parse) once at run start. The
+  `NeutralPruneLedger` holds it. `detect_neutral_hints` skips a blocked edge and
+  `build_prune_candidate` declines it with `PruneDecline::Frozen`. An edge is
+  blocked when it is frozen under `(fromUUID, toUUID, type)`, or when either
+  endpoint neuron is frozen. The set is not re-read after an acceptance, since
+  UUIDs are stable and an accepted creature's export drops the flag.
 - The mirror fix follows `push_mirror`'s convention ("a full batch … leaves an
   honest, unpaired candidate"): a kept half whose twin was cut gets
   `mirror: None`.
@@ -114,10 +126,10 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — At existing native candidate result handling, identify a genuinely evaluated single-edge change vs its exact incumbent (same records, cost and scorer). Use raw error and existing numerical noise policy, both directions; exclude no-op, failed, multi-change, stale, frozen or invalid trials — evidence: `lamarck/src/neutral_prune.rs::exclusions`, `mirror_confirmed_sorts_first`, `necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate` — reviewer: met — reason: the reviewer noted one gap: Lamarck has no frozen-synapse concept, so that exclusion relies on neat-core; the noise floor is the `--min-improvement` acceptance floor
-- **met** — Within the ordinary candidate/time budget, nominate that edge (from UUID, to UUID, role) once per relevant incumbent context … Call existing neat-core `prune_synapse` with mean compensation, no local rewrite … decline unsupported cases. Do not bypass screen/promote, authoritative full-corpus same-basis scoring or current acceptance — evidence: `lamarck/src/neutral_prune.rs::aggregate_target_is_declined_as_uncompensated`, `lamarck/src/run.rs::neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` (requires a removal in a batch filled exactly to budget) — reviewer: met
+- **met** — At existing native candidate result handling, identify a genuinely evaluated single-edge change vs its exact incumbent (same records, cost and scorer). Use raw error and existing numerical noise policy, both directions; exclude no-op, failed, multi-change, stale, frozen or invalid trials — evidence: `lamarck/src/neutral_prune.rs::exclusions`, `frozen_edges_are_neither_hinted_nor_pruned`, `mirror_confirmed_sorts_first`, `necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate`, `lamarck/src/run.rs::neutral_prune_never_removes_a_frozen_edge_end_to_end` — reviewer: met — reason: frozen synapses and edges touching frozen neurons are read from the creature JSON and excluded at hinting and at nomination; the noise floor is the `--min-improvement` acceptance floor
+- **met** — Within the ordinary candidate/time budget, nominate that edge (from UUID, to UUID, role) once per relevant incumbent context … Call existing neat-core `prune_synapse` with mean compensation, no local rewrite … decline unsupported cases. Do not bypass screen/promote, authoritative full-corpus same-basis scoring or current acceptance — evidence: `lamarck/src/neutral_prune.rs::aggregate_target_is_declined_as_uncompensated`, `frozen_edges_are_neither_hinted_nor_pruned`, `lamarck/src/run.rs::neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget` (requires a removal in a batch filled exactly to budget) — reviewer: met
 - **partial** — A/B at equal elapsed budget against current Lamarck, identical incumbents/data/seeds — evidence: `docs/evidence/neutral-prune/results-pretrained.log`, `docs/neutral-prune-economics.md` — reviewer: partial — reason: the binary was built from `11204dd`, so it covers neither the head's slot trimming nor the new gate code; one synthetic incumbent, 6 pairs
-- **partial** — log neutral hints, dedup, attempts, confirmed improvements, error/complexity deltas and marginal cost. Charge every follow-up to the budget — evidence: `NeutralPruneRecord`/`PruneAttempt` in `lamarck/src/neutral_prune.rs`, `held_removal_is_eligible_and_marginal_cost_is_its_share`, `docs/evidence/neutral-prune/journal-pretrained.log` — reviewer: partial — reason: every field is now journalled and removals take ordinary slots, but no A/B run has recorded the new per-attempt deltas or marginal cost yet
+- **partial** — log neutral hints, dedup, attempts, confirmed improvements, error/complexity deltas and marginal cost. Charge every follow-up to the budget — evidence: `NeutralPruneRecord`/`PruneAttempt` in `lamarck/src/neutral_prune.rs`, `held_removal_is_eligible_and_marginal_cost_is_its_share`, `lamarck/src/run.rs::neutral_prune_confirmed_improvements_count_only_a_removal_winner`, `docs/evidence/neutral-prune/journal-pretrained.log` — reviewer: partial — reason: every field is now journalled and removals take ordinary slots, but no A/B run has recorded the new per-attempt deltas or marginal cost yet
 - **partial** — Retain only if repeatable positive score gain per hour; record negative result and remove experiment-only code if it fails — evidence: `docs/neutral-prune-economics.md`, `docs/evidence/neutral-prune/results-pretrained.log` — reviewer: partial — reason: retained default-off on a 6/6 positive pre-trained A/B with the negative random-start A/B recorded, but the gain rests on one synthetic incumbent and no second incumbent or production run repeats it
 - **met** — Synthetic regressions with useful nonzero source mean and a neutral perturbation of a necessary synapse that must not be pruned — evidence: `lamarck/src/neutral_prune.rs::necessary_synapse_neutral_on_screen_is_barred_by_the_full_corpus_gate`, `neutral_material_perturbation_hints_and_folds_mean_into_bias` — reviewer: met
 - **met** — Public synthetic fixtures only; no private application references — evidence: `docs/evidence/neutral-prune/gen.py`, inline JSON fixtures in `lamarck/src/neutral_prune.rs` — reviewer: met
@@ -172,10 +184,30 @@ flowchart LR
   `batch_limit` is `Budget`, so a removal takes a slot and does not extend the
   batch. Red-checked: passing `config.candidates` unreduced to the trim fails
   the test's budget assertion.
+- Added `frozen_edges_are_neither_hinted_nor_pruned`
+  (`lamarck/src/neutral_prune.rs`). The fixture marks an edge frozen, then
+  marks the neuron it points into frozen. For each, the edge is not hinted,
+  `build_prune_candidate` returns `PruneDecline::Frozen`, and
+  `NeutralPruneLedger::nominate` declines it and leaves nothing pending. A
+  frozen edge of a different role on the same endpoints does not block the
+  unfrozen one, and unparsable JSON freezes nothing.
+- Added `neutral_prune_never_removes_a_frozen_edge_end_to_end`
+  (`lamarck/src/run.rs`). A scorer rewards any removal. Unfrozen, a removal
+  reaches a batch; with `"frozen":true` on every synapse in the creature file,
+  no `neutral_prune` candidate appears in any record. Red-checked: building the
+  ledger with an empty `FrozenEdges` fails it.
+- Added `neutral_prune_confirmed_improvements_count_only_a_removal_winner`
+  (`lamarck/src/run.rs`). The `RemovalScorer` gives a removal an improving
+  full-corpus score and every ordinary candidate the baseline score. Run
+  through `run_optimisation`, at least one record has
+  `neutralPrune.confirmedImprovements == 1` with `attempts >= 1` and a
+  non-barred attempt with a positive `scoreDelta`. With removals not rewarded
+  (they are still scored), the sum of `confirmedImprovements` is 0. Red-checked:
+  with the increment in the run loop made a no-op, it fails.
 - Restored tests, all passing on the head
-  (`cargo test -p neat_ai_lamarck --lib -- trim_ordinary neutral_prune`: 12
-  passed, which includes the new tests for the trim, the removal and the
-  necessary synapse):
+  (`cargo test -p neat_ai_lamarck --lib -- trim_ordinary neutral_prune`: 15
+  passed, which includes the new tests for the trim, the removal, the frozen
+  exclusion, the confirmed-improvement count and the necessary synapse):
   - six in `lamarck/src/neutral_prune.rs`, including
     `ledger_dedups_per_incumbent_and_drops_stale`;
   - in `lamarck/src/run.rs`, `run_header_records_the_neutral_prune_arm` and
@@ -184,7 +216,7 @@ flowchart LR
   `screen_calibration.rs` and `run.rs` gained only `neutral_prune: None` in
   struct literals. No assertion changed.
 - On the head with the review fixes, `cargo test -p neat_ai_lamarck
-  < /dev/null` passed 1044 tests (1 ignored), and `cargo clippy --all-targets
+  < /dev/null` passed 1047 tests (1 ignored), and `cargo clippy --all-targets
   -- -D warnings` and `cargo fmt --all` were clean.
 - `./quality.sh < /dev/null` on `f7aa440`: "All quality checks passed!" (1041
   tests passed, 0 failed). On `b79b0a4`, `cargo test -p neat_ai_lamarck
@@ -203,6 +235,8 @@ flowchart LR
   a test MSE scorer, not a full `run_optimisation` against the external
   scorer.
 - The A/B predates the new journal fields, so no measured per-attempt deltas
-  or marginal costs are recorded. There is no frozen-trial check, and the
-  noise tolerance is still `--min-improvement`, not the screen noise
-  estimate.
+  or marginal costs are recorded. The noise tolerance is still
+  `--min-improvement`, not the screen noise estimate.
+- The frozen set is read from the input creature file only. A creature
+  handed to a later run keeps its `frozen` flags only if Lamarck's written
+  output preserves them, which this PR does not change.

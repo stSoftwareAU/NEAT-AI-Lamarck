@@ -1633,7 +1633,9 @@ pub fn run_optimisation_cancellable(
     let mut followup_plan: Option<FollowUpPlan> = None;
     // Compensated-removal nominations carried between batches (issue #305).
     // Only ever populated under `--neutral-prune`.
-    let mut neutral_prune = crate::neutral_prune::NeutralPruneLedger::default();
+    let mut neutral_prune = crate::neutral_prune::NeutralPruneLedger::new(
+        crate::neutral_prune::FrozenEdges::from_creature_json(&original_text),
+    );
     // Focus-region expansion around repeatedly successful focuses (issue #222).
     // `None` when expansion is off, which is the isolated-focus arm the feature
     // is measured against.
@@ -3841,6 +3843,7 @@ fn observe_neutral_batch(
         candidates,
         scores,
         source_stats,
+        ledger.frozen(),
         config.min_improvement,
     );
     let outcome = ledger.nominate(
@@ -6229,6 +6232,161 @@ mod tests {
             assert!(record.neutral_prune.is_none());
         }
         assert!(!encoded.contains("neutralPrune\":{"));
+    }
+
+    /// Scores every candidate at the baseline, except that a candidate with
+    /// fewer synapses than the baseline (a removal) improves on it when
+    /// `reward_removals` is set. Ordinary candidates are therefore always
+    /// neutral, so a removal is the only thing that can win.
+    struct RemovalScorer {
+        reward_removals: bool,
+    }
+
+    impl DirectoryScorer for RemovalScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &Path,
+            _training_data: &Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<BTreeMap<String, ScoreResult>, crate::scorer::ScorerError> {
+            const BASE_SCORE: f64 = 0.64;
+            let synapses = |stem: &str| -> usize {
+                let text = fs::read_to_string(candidates_dir.join(format!("{stem}.json")))
+                    .expect("candidate file");
+                load_creature(&text)
+                    .expect("candidate parses")
+                    .synapses
+                    .len()
+            };
+            let baseline_synapses = synapses("baseline");
+            let mut map = BTreeMap::new();
+            for entry in fs::read_dir(candidates_dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let removal = synapses(stem) < baseline_synapses;
+                let score = if self.reward_removals && removal {
+                    BASE_SCORE + 0.01
+                } else {
+                    BASE_SCORE
+                };
+                map.insert(
+                    stem.to_string(),
+                    ScoreResult {
+                        score,
+                        error: 1.0 - score,
+                        complexity_penalty: 0.0,
+                    },
+                );
+            }
+            Ok(map)
+        }
+    }
+
+    /// Issue #305: a removal that wins the round is journalled as a confirmed
+    /// improvement; an ordinary winner, or a round with no winner, is not.
+    #[test]
+    fn neutral_prune_confirmed_improvements_count_only_a_removal_winner() {
+        let run = |reward_removals: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.neutral_prune = true;
+            let result = run_optimisation(&config, &RemovalScorer { reward_removals }).unwrap();
+            experiment_records(&result.journal_path)
+        };
+
+        let confirmed = |records: &[ExperimentRecord]| -> usize {
+            records
+                .iter()
+                .filter_map(|r| r.neutral_prune.as_ref())
+                .map(|n| n.confirmed_improvements)
+                .sum()
+        };
+
+        let records = run(true);
+        let winning: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|r| {
+                r.neutral_prune
+                    .as_ref()
+                    .is_some_and(|n| n.confirmed_improvements > 0)
+            })
+            .collect();
+        assert!(
+            !winning.is_empty(),
+            "a removal with an improving full-corpus score must be confirmed"
+        );
+        for record in winning {
+            let n = record.neutral_prune.as_ref().unwrap();
+            assert_eq!(n.confirmed_improvements, 1, "one winner per round");
+            assert!(n.attempts >= 1);
+            assert!(
+                n.attempt_outcomes
+                    .iter()
+                    .any(|a| !a.barred && a.score_delta > 0.0),
+                "the winning removal improved on the baseline"
+            );
+        }
+
+        let records = run(false);
+        assert!(
+            records
+                .iter()
+                .any(|r| r.neutral_prune.as_ref().is_some_and(|n| n.attempts >= 1)),
+            "removals were still scored"
+        );
+        assert_eq!(
+            confirmed(&records),
+            0,
+            "no removal won, so none is confirmed"
+        );
+    }
+
+    /// Issue #305: an edge the creature file marks frozen is never nominated
+    /// for removal, end to end: the same run that removes an edge when it is
+    /// free reaches no removal when every synapse is frozen.
+    #[test]
+    fn neutral_prune_never_removes_a_frozen_edge_end_to_end() {
+        let run = |frozen: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            if frozen {
+                let text = fs::read_to_string(&creature_path).unwrap();
+                fs::write(
+                    &creature_path,
+                    text.replace(r#""weight":1.0"#, r#""weight":1.0,"frozen":true"#),
+                )
+                .unwrap();
+            }
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.neutral_prune = true;
+            let scorer = RemovalScorer {
+                reward_removals: true,
+            };
+            let result = run_optimisation(&config, &scorer).unwrap();
+            let records = experiment_records(&result.journal_path);
+            let removals = records
+                .iter()
+                .flat_map(|r| &r.candidates)
+                .filter(|c| c.strategy == CandidateStrategy::NeutralPrune)
+                .count();
+            let declined = records
+                .iter()
+                .filter_map(|r| r.neutral_prune.as_ref())
+                .flat_map(|n| &n.declined)
+                .filter(|d| d.contains("frozen"))
+                .count();
+            (removals, declined)
+        };
+        let (free_removals, free_declined) = run(false);
+        assert!(free_removals > 0, "unfrozen, a removal reaches a batch");
+        assert_eq!(free_declined, 0);
+        let (frozen_removals, _) = run(true);
+        assert_eq!(frozen_removals, 0, "a frozen edge is never removed");
     }
 
     /// Issue #108: every experiment records the budget it asked for and why the

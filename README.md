@@ -1100,8 +1100,10 @@ directions: any single-edge trial on the same edge in the batch that moved error
 beyond the floor vetoes the edge. *Material* means |Δw| × the source's measured
 activation standard deviation (from the focus scan's incoming-source statistics;
 |mean| when the deviation is zero) exceeds that floor. Edges without measured
-source statistics are never hinted; the source mean is never guessed. Hints
-confirmed by both sides of a mirrored pair rank first.
+source statistics are never hinted; the source mean is never guessed. An edge
+the creature file marks `frozen`, or one into or out of a `frozen` neuron, is
+never hinted either. Hints confirmed by both sides of a mirrored pair rank
+first.
 
 **Nomination.** Each edge (from UUID, to UUID, role) is nominated once per
 incumbent. The pruned creature comes from neat-core's `prune_synapse`, with the
@@ -1109,7 +1111,8 @@ measured source mean as compensation (no local rewrite). The nomination is
 declined, and the incumbent kept unchanged, when the core reports an
 uncompensated target (aggregate or `IF`), when the result carries more
 zero-weight synapses than the incumbent (no fabricated zeros, see
-NEAT-AI-core #908), or when the creature fails validation.
+NEAT-AI-core #908), when the creature fails validation, or when the edge is
+frozen.
 
 **Budget and gates.** Nominated candidates join the next experiment only if the
 incumbent is unchanged (otherwise dropped as stale). They occupy ordinary

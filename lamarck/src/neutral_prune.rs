@@ -34,6 +34,66 @@ pub struct EdgeSourceStats {
 /// Source statistics keyed by `(from_uuid, to_uuid)`.
 pub type SourceStatsMap = HashMap<(String, String), EdgeSourceStats>;
 
+/// Edges the run must never nominate for removal: frozen synapses, and any
+/// synapse into or out of a frozen neuron (issue #305).
+///
+/// `CreatureExport` carries no `frozen` flag, so the set is read once from the
+/// raw creature JSON, using the same `frozen` keys on `neurons[]` and
+/// `synapses[]` that neat-core's compaction tags honour. Edges are identified
+/// by `(fromUUID, toUUID, type)` and neurons by uuid, both stable across a run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FrozenEdges {
+    neurons: HashSet<String>,
+    synapses: HashSet<(String, String, Option<String>)>,
+}
+
+impl FrozenEdges {
+    /// Parse the frozen flags from raw creature JSON (missing or unparsable →
+    /// nothing frozen).
+    pub fn from_creature_json(text: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+            return Self::default();
+        };
+        let flagged =
+            |v: &serde_json::Value| v.get("frozen").and_then(|f| f.as_bool()) == Some(true);
+        let text_of = |v: &serde_json::Value, key: &str| {
+            v.get(key).and_then(|s| s.as_str()).map(str::to_string)
+        };
+        let mut out = Self::default();
+        if let Some(neurons) = value.get("neurons").and_then(|v| v.as_array()) {
+            for n in neurons.iter().filter(|n| flagged(n)) {
+                if let Some(uuid) = text_of(n, "uuid") {
+                    out.neurons.insert(uuid);
+                }
+            }
+        }
+        if let Some(synapses) = value.get("synapses").and_then(|v| v.as_array()) {
+            for s in synapses.iter().filter(|s| flagged(s)) {
+                if let (Some(from), Some(to)) = (text_of(s, "fromUUID"), text_of(s, "toUUID")) {
+                    out.synapses.insert((from, to, text_of(s, "type")));
+                }
+            }
+        }
+        out
+    }
+
+    /// True when the edge is frozen or touches a frozen neuron.
+    pub fn blocks(&self, from_uuid: &str, to_uuid: &str, synapse_type: &Option<String>) -> bool {
+        self.neurons.contains(from_uuid)
+            || self.neurons.contains(to_uuid)
+            || self.synapses.contains(&(
+                from_uuid.to_string(),
+                to_uuid.to_string(),
+                synapse_type.clone(),
+            ))
+    }
+
+    /// True when nothing is frozen.
+    pub fn is_empty(&self) -> bool {
+        self.neurons.is_empty() && self.synapses.is_empty()
+    }
+}
+
 /// An edge suspected redundant by a neutral, material perturbation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +132,8 @@ pub enum PruneDecline {
     NewZeroWeight,
     /// The result failed validation.
     Invalid(String),
+    /// The edge is frozen, or touches a frozen neuron.
+    Frozen,
 }
 
 impl fmt::Display for PruneDecline {
@@ -82,6 +144,7 @@ impl fmt::Display for PruneDecline {
             PruneDecline::Uncompensated => write!(f, "target cannot be compensated"),
             PruneDecline::NewZeroWeight => write!(f, "would add a zero-weight synapse"),
             PruneDecline::Invalid(m) => write!(f, "invalid result: {m}"),
+            PruneDecline::Frozen => write!(f, "edge is frozen"),
         }
     }
 }
@@ -126,6 +189,7 @@ pub fn detect_neutral_hints(
     candidates: &[Candidate],
     scores: &BTreeMap<String, ScoreResult>,
     source_stats: &SourceStatsMap,
+    frozen: &FrozenEdges,
     error_tolerance: f64,
 ) -> Vec<NeutralHint> {
     let Some(base) = scores.get("baseline").map(|s| s.error) else {
@@ -156,6 +220,9 @@ pub fn detect_neutral_hints(
             syn.to_uuid.clone(),
             syn.synapse_type.clone(),
         );
+        if frozen.blocks(&key.0, &key.1, &key.2) {
+            continue;
+        }
         let delta = score.error - base;
         if delta.abs() > error_tolerance {
             moved.insert(key);
@@ -222,7 +289,11 @@ pub fn build_prune_candidate(
     incumbent: &CreatureExport,
     hint: &NeutralHint,
     stats: &EdgeSourceStats,
+    frozen: &FrozenEdges,
 ) -> Result<Candidate, PruneDecline> {
+    if frozen.blocks(&hint.from_uuid, &hint.to_uuid, &hint.synapse_type) {
+        return Err(PruneDecline::Frozen);
+    }
     if !stats.mean.is_finite() {
         return Err(PruneDecline::NoSourceStats);
     }
@@ -274,11 +345,25 @@ pub struct NominationOutcome {
 /// Remembers what was nominated and holds it for the next batch.
 #[derive(Debug, Default)]
 pub struct NeutralPruneLedger {
+    frozen: FrozenEdges,
     nominated: HashSet<(String, String, String, Option<String>)>,
     pending: Option<(String, Vec<Candidate>)>,
 }
 
 impl NeutralPruneLedger {
+    /// A ledger that never nominates an edge in `frozen`.
+    pub fn new(frozen: FrozenEdges) -> Self {
+        Self {
+            frozen,
+            ..Self::default()
+        }
+    }
+
+    /// The frozen edges this run must leave alone.
+    pub fn frozen(&self) -> &FrozenEdges {
+        &self.frozen
+    }
+
     /// Nominate removals for `hints`, at most `max` pending in total.
     pub fn nominate(
         &mut self,
@@ -318,7 +403,7 @@ impl NeutralPruneLedger {
                 continue;
             };
             self.nominated.insert(key);
-            match build_prune_candidate(incumbent, hint, stats) {
+            match build_prune_candidate(incumbent, hint, stats, &self.frozen) {
                 Ok(c) => pending.push(c),
                 Err(e) => out
                     .declined
@@ -531,13 +616,14 @@ mod tests {
         let inc = creature("IDENTITY");
         let cands = vec![cand(&inc, 2, 0.6)];
         let s = scores(&[("baseline", 1.0), ("candidate-000", 1.0)]);
-        let hints = detect_neutral_hints(&inc, &cands, &s, &stats(), TOL);
+        let hints = detect_neutral_hints(&inc, &cands, &s, &stats(), &FrozenEdges::default(), TOL);
         assert_eq!(hints.len(), 1);
         assert_eq!(hints[0].from_uuid, "input-1");
         let c = build_prune_candidate(
             &inc,
             &hints[0],
             &stats()[&("input-1".to_string(), "output-0".to_string())],
+            &FrozenEdges::default(),
         )
         .unwrap();
         assert_eq!(c.creature.synapses.len(), 2);
@@ -562,13 +648,19 @@ mod tests {
             ("candidate-000", 1.0),
             ("candidate-001", 1.2),
         ]);
-        assert!(detect_neutral_hints(&inc, &cands, &s, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(&inc, &cands, &s, &stats(), &FrozenEdges::default(), TOL)
+                .is_empty()
+        );
         let s = scores(&[
             ("baseline", 1.0),
             ("candidate-000", 1.2),
             ("candidate-001", 1.0),
         ]);
-        assert!(detect_neutral_hints(&inc, &cands, &s, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(&inc, &cands, &s, &stats(), &FrozenEdges::default(), TOL)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -578,18 +670,49 @@ mod tests {
         // multi-change
         let mut multi = cand(&inc, 2, 0.6);
         multi.creature.synapses[1].weight = 0.9;
-        assert!(detect_neutral_hints(&inc, &[multi], &ok, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(&inc, &[multi], &ok, &stats(), &FrozenEdges::default(), TOL)
+                .is_empty()
+        );
         // no-op
-        assert!(detect_neutral_hints(&inc, &[cand(&inc, 2, 0.4)], &ok, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(
+                &inc,
+                &[cand(&inc, 2, 0.4)],
+                &ok,
+                &stats(),
+                &FrozenEdges::default(),
+                TOL
+            )
+            .is_empty()
+        );
         // missing score
         let only_base = scores(&[("baseline", 1.0)]);
         assert!(
-            detect_neutral_hints(&inc, &[cand(&inc, 2, 0.6)], &only_base, &stats(), TOL).is_empty()
+            detect_neutral_hints(
+                &inc,
+                &[cand(&inc, 2, 0.6)],
+                &only_base,
+                &stats(),
+                &FrozenEdges::default(),
+                TOL
+            )
+            .is_empty()
         );
         // zero incumbent weight
         let mut zero = inc.clone();
         zero.synapses[2].weight = 0.0;
-        assert!(detect_neutral_hints(&zero, &[cand(&zero, 2, 0.6)], &ok, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(
+                &zero,
+                &[cand(&zero, 2, 0.6)],
+                &ok,
+                &stats(),
+                &FrozenEdges::default(),
+                TOL
+            )
+            .is_empty()
+        );
         // no stats
         assert!(
             detect_neutral_hints(
@@ -597,17 +720,36 @@ mod tests {
                 &[cand(&inc, 2, 0.6)],
                 &ok,
                 &SourceStatsMap::new(),
+                &FrozenEdges::default(),
                 TOL
             )
             .is_empty()
         );
         // tiny perturbation
         assert!(
-            detect_neutral_hints(&inc, &[cand(&inc, 2, 0.4 + 1e-6)], &ok, &stats(), TOL).is_empty()
+            detect_neutral_hints(
+                &inc,
+                &[cand(&inc, 2, 0.4 + 1e-6)],
+                &ok,
+                &stats(),
+                &FrozenEdges::default(),
+                TOL
+            )
+            .is_empty()
         );
         // missing baseline
         let nb = scores(&[("candidate-000", 1.0)]);
-        assert!(detect_neutral_hints(&inc, &[cand(&inc, 2, 0.6)], &nb, &stats(), TOL).is_empty());
+        assert!(
+            detect_neutral_hints(
+                &inc,
+                &[cand(&inc, 2, 0.6)],
+                &nb,
+                &stats(),
+                &FrozenEdges::default(),
+                TOL
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -615,7 +757,7 @@ mod tests {
         let inc = creature("IDENTITY");
         let cands = vec![cand(&inc, 2, 0.6)];
         let s = scores(&[("baseline", 1.0), ("candidate-000", 1.0)]);
-        let hints = detect_neutral_hints(&inc, &cands, &s, &stats(), TOL);
+        let hints = detect_neutral_hints(&inc, &cands, &s, &stats(), &FrozenEdges::default(), TOL);
         let mut l = NeutralPruneLedger::default();
         let o = l.nominate("a", &inc, hints.clone(), &stats(), 4);
         assert_eq!((o.nominated, o.deduplicated), (1, 0));
@@ -627,6 +769,56 @@ mod tests {
         assert_eq!((o.nominated, o.deduplicated), (1, 0));
         let (got, stale) = l.take_for("c");
         assert_eq!((got.len(), stale), (0, 1));
+    }
+
+    #[test]
+    fn frozen_edges_are_neither_hinted_nor_pruned() {
+        let inc = creature("IDENTITY");
+        let cands = vec![cand(&inc, 2, 0.6)];
+        let s = scores(&[("baseline", 1.0), ("candidate-000", 1.0)]);
+        let open = FrozenEdges::default();
+        let hints = detect_neutral_hints(&inc, &cands, &s, &stats(), &open, TOL);
+        assert_eq!(hints.len(), 1, "unfrozen, the neutral edge is hinted");
+        let stat = stats()[&("input-1".to_string(), "output-0".to_string())];
+
+        // A frozen synapse, and a frozen neuron the edge points into, both
+        // block it; a frozen role other than the edge's own does not.
+        let json = |frozen_synapse: &str, frozen_neuron: &str| {
+            format!(
+                r#"{{"neurons":[
+                  {{"uuid":"h1"}},
+                  {{"uuid":"output-0","frozen":{frozen_neuron}}}],
+                "synapses":[
+                  {{"fromUUID":"input-1","toUUID":"output-0","frozen":{frozen_synapse}}},
+                  {{"fromUUID":"h1","toUUID":"output-0","frozen":true,"type":"NEGATIVE_CONDITION"}}]}}"#
+            )
+        };
+        for (synapse, neuron) in [("true", "false"), ("false", "true")] {
+            let frozen = FrozenEdges::from_creature_json(&json(synapse, neuron));
+            assert!(
+                detect_neutral_hints(&inc, &cands, &s, &stats(), &frozen, TOL).is_empty(),
+                "frozen synapse={synapse} neuron={neuron} must not be hinted"
+            );
+            assert_eq!(
+                build_prune_candidate(&inc, &hints[0], &stat, &frozen).err(),
+                Some(PruneDecline::Frozen)
+            );
+            let mut ledger = NeutralPruneLedger::new(frozen);
+            let o = ledger.nominate("a", &inc, hints.clone(), &stats(), 4);
+            assert_eq!(o.nominated, 0);
+            assert_eq!(o.declined.len(), 1);
+            assert!(o.declined[0].contains("frozen"), "{:?}", o.declined);
+            assert!(ledger.take_for("a").0.is_empty());
+        }
+
+        let neither = FrozenEdges::from_creature_json(&json("false", "false"));
+        assert!(!neither.is_empty(), "the other-role edge is still recorded");
+        assert_eq!(
+            detect_neutral_hints(&inc, &cands, &s, &stats(), &neither, TOL).len(),
+            1,
+            "a frozen edge of another role does not block this one"
+        );
+        assert!(FrozenEdges::from_creature_json("not json").is_empty());
     }
 
     #[test]
@@ -648,7 +840,7 @@ mod tests {
                 std_dev: 50.0,
             },
         );
-        let hints = detect_neutral_hints(&inc, &cands, &s, &st, TOL);
+        let hints = detect_neutral_hints(&inc, &cands, &s, &st, &FrozenEdges::default(), TOL);
         assert_eq!(hints.len(), 2);
         assert!(hints[0].mirror_confirmed);
         assert_eq!(hints[0].from_uuid, "input-1");
@@ -673,6 +865,7 @@ mod tests {
             &inc,
             &hint,
             &stats()[&("input-1".into(), "output-0".into())],
+            &FrozenEdges::default(),
         );
         assert_eq!(r.err(), Some(PruneDecline::Uncompensated));
     }
@@ -744,7 +937,14 @@ mod tests {
             &screen,
         );
         assert_eq!(screen_scores["candidate-000"].error, 0.0);
-        let hints = detect_neutral_hints(&inc, &[probe], &screen_scores, &source, TOL);
+        let hints = detect_neutral_hints(
+            &inc,
+            &[probe],
+            &screen_scores,
+            &source,
+            &FrozenEdges::default(),
+            TOL,
+        );
         assert_eq!(
             hints.len(),
             1,
@@ -757,6 +957,7 @@ mod tests {
             &inc,
             &hints[0],
             &source[&("input-0".into(), "output-0".into())],
+            &FrozenEdges::default(),
         )
         .unwrap();
         assert_eq!(pruned.creature.synapses.len(), 1);

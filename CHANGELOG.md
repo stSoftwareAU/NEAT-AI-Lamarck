@@ -20,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`attemptOutcomes`: full-corpus error, score and synapse-count deltas, and
   whether the error gate barred it). It also counts `confirmedImprovements`
   (removals accepted as the winner) and charges `marginalCostMs`, the
-  removals' share of the round's scorer time.
+  removals' share of the round's scorer time. A synapse the creature marks
+  `frozen`, or one touching a `frozen` neuron, is never hinted or removed.
 
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**
   `Arm::ProductionRefine` (`lamarck/src/weight_bench/production.rs`) drives the
