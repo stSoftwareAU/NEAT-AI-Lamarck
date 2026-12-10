@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Opt-in `--scorer-cohort <off|screen|all>` (Issue #306).** Default `off` keeps
+  the scorer's directory mode on every call. `screen` uses the scorer's cohort
+  mode only on screen subsample calls; promote, Phase-0 and every full-corpus
+  call that decides acceptance stay on directory mode. `all` uses it on every
+  call. Acceptance policy is unchanged. Needs NEAT-AI-scorer v1.1.117+
+  (stSoftwareAU/NEAT-AI-scorer#683); the scorer falls back to directory mode,
+  with a stated reason, for unsupported creatures. Lamarck forwards the scorer's
+  stderr, tallies each cohort call as hosted, fallback, unreported or failed,
+  logs one `scorer cohort mode` summary at the end of the run and warns when
+  cohort mode was requested but never hosted. `scorer_call_cost_bench` takes an
+  optional seventh `COHORT` argument. Adds `scripts/run-scorer-cohort-ab.sh`
+  (paired off/screen/all A/B) and `scripts/synthetic-cohort-fixture.py` (public
+  synthetic creature and corpus). Crate 0.1.66.
+
 - **Neutral-synapse pruning experiment recorded as a negative result (Issue #305).**
   An opt-in `--neutral-prune` arm was built and measured with a paired A/B: equal
   elapsed budget, identical incumbent, data and `--seed`, real NEAT-AI-scorer. It

@@ -44,6 +44,10 @@ Two measurement paths produce the same decomposition, from the same fitting code
      ../NEAT-AI-scorer/target/release/rust_scorer
    ```
 
+   The example also takes an optional seventh positional `COHORT`
+   (`off` (default), `screen` or `all`, issue #306): when to pass the scorer's
+   cohort mode, needing scorer v1.1.117+. It prints the cohort tally as JSON.
+
 2. **From any run's journal.** Every scorer invocation a run makes is now
    recorded with its creature count, sample rate and wall clock — Phase-0,
    Phase-G graft replay, screen, promote and combo alike — as `scorerCalls[]` on

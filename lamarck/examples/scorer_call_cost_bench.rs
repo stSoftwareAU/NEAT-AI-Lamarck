@@ -16,18 +16,22 @@
 //!
 //! ```text
 //! cargo run --release --example scorer_call_cost_bench -- \
-//!     <creature.json> <training-data-dir> <rust_scorer> [SIZES] [RATE] [REPEATS]
+//!     <creature.json> <training-data-dir> <rust_scorer> [SIZES] [RATE] [REPEATS] [COHORT]
 //! ```
 //!
 //! `SIZES` is a comma-separated list of **candidate** counts (creature count is
 //! one more, the baseline); default `0,1,29`. `RATE` is the scorer sample rate
 //! (`1` = full corpus); default `1`. `REPEATS` runs the whole sweep again;
-//! default `1`.
+//! default `1`. `COHORT` is `off` (default), `screen` or `all`: when to pass the
+//! scorer's `--cohort` flag (needs scorer v1.1.117+); the cohort tally is printed
+//! as JSON at the end when not `off`.
 
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
-use neat_ai_lamarck::scorer::{DirectoryScorer, ExternalScorer, RecordingScorer, ScoreSample};
+use neat_ai_lamarck::scorer::{
+    DirectoryScorer, ExternalScorer, RecordingScorer, ScoreSample, ScorerCohortMode,
+};
 use neat_ai_lamarck::scorer_cost::{ScorerCallPhase, fit_calls};
 use neat_core::{CreatureExport, creature_to_json_pretty, parse_creature_json};
 
@@ -74,7 +78,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
         eprintln!(
-            "usage: {} <creature.json> <training-data-dir> <rust_scorer> [SIZES] [RATE] [REPEATS]",
+            "usage: {} <creature.json> <training-data-dir> <rust_scorer> [SIZES] [RATE] [REPEATS] [COHORT]",
             args[0]
         );
         exit(2);
@@ -85,6 +89,15 @@ fn main() {
     let sizes = parse_sizes(args.get(4));
     let rate: f64 = args.get(5).map_or(1.0, |s| s.trim().parse().unwrap_or(1.0));
     let repeats: usize = args.get(6).map_or(1, |s| s.trim().parse().unwrap_or(1));
+    let cohort = match args.get(7).map(|s| s.trim()) {
+        None | Some("off") => ScorerCohortMode::Off,
+        Some("screen") => ScorerCohortMode::Screen,
+        Some("all") => ScorerCohortMode::All,
+        Some(other) => {
+            eprintln!("COHORT must be off, screen or all (got {other})");
+            exit(2);
+        }
+    };
     if sizes.is_empty() {
         eprintln!("no batch sizes to measure");
         exit(2);
@@ -112,9 +125,7 @@ fn main() {
     );
 
     let work = std::env::temp_dir().join("lamarck-scorer-call-cost");
-    let external = ExternalScorer {
-        binary: binary.clone(),
-    };
+    let external = ExternalScorer::new(binary.clone()).with_cohort(cohort);
     let recorder = RecordingScorer::new(&external);
     recorder.set_phase(if rate > 0.0 && rate < 1.0 {
         ScorerCallPhase::Screen
@@ -185,5 +196,12 @@ fn main() {
             );
         }
         _ => println!("  (not enough distinct batch sizes to decompose)"),
+    }
+    if cohort != ScorerCohortMode::Off {
+        println!(
+            "\ncohort tally ({}): {}",
+            cohort.label(),
+            serde_json::to_string(&external.cohort_tally()).expect("cohort tally serialises")
+        );
     }
 }
