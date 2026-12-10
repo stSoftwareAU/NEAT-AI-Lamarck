@@ -22,10 +22,9 @@
 # `[cohort] fallback` lines forwarded from the scorer. An arm whose calls all
 # fell back measured nothing about cohort mode.
 #
-# CREATURE / TRAIN_DATA may be the public synthetic fixture:
+# CREATURE / TRAIN_DATA default to the public synthetic fixture. Generate it first:
 #   python3 scripts/synthetic-cohort-fixture.py --out .lamarck-scorer-cohort/fixture
-#   CREATURE=.lamarck-scorer-cohort/fixture/creature.json \
-#     TRAIN_DATA=.lamarck-scorer-cohort/fixture/data scripts/run-scorer-cohort-ab.sh
+# Override CREATURE / TRAIN_DATA to benchmark a different creature and corpus.
 #
 # Usage:
 #   scripts/run-scorer-cohort-ab.sh [arm ...]
@@ -33,8 +32,8 @@
 set -euo pipefail
 
 LAMARCK="${LAMARCK:-./target/release/neat_ai_lamarck}"
-CREATURE="${CREATURE:-../GRQ-cluster/network.json}"
-TRAIN_DATA="${TRAIN_DATA:-.lamarck-scorer-cohort/train-data}"
+CREATURE="${CREATURE:-.lamarck-scorer-cohort/fixture/creature.json}"
+TRAIN_DATA="${TRAIN_DATA:-.lamarck-scorer-cohort/fixture/data}"
 SCORER="${SCORER:-../NEAT-AI-scorer/target/release/rust_scorer}"
 OUT_DIR="${OUT_DIR:-.lamarck-scorer-cohort}"
 
@@ -48,7 +47,7 @@ die() {
 
 [[ -x "$LAMARCK" ]] || die "lamarck binary not executable: $LAMARCK (cargo build --release)"
 [[ -x "$SCORER" ]] || die "scorer binary not executable: $SCORER"
-[[ -f "$CREATURE" ]] || die "creature not found: $CREATURE"
+[[ -f "$CREATURE" ]] || die "creature not found: $CREATURE (generate the public fixture with: python3 scripts/synthetic-cohort-fixture.py --out .lamarck-scorer-cohort/fixture)"
 [[ -d "$TRAIN_DATA" ]] || die "training-data directory not found: $TRAIN_DATA"
 
 mkdir -p "$OUT_DIR"

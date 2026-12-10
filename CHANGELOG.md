@@ -20,7 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cohort mode was requested but never hosted. `scorer_call_cost_bench` takes an
   optional seventh `COHORT` argument. Adds `scripts/run-scorer-cohort-ab.sh`
   (paired off/screen/all A/B) and `scripts/synthetic-cohort-fixture.py` (public
-  synthetic creature and corpus). Crate 0.1.66.
+  synthetic creature and corpus). On the public synthetic fixture cohort mode cut
+  scorer ms per candidate by about 34–43 % with identical acceptances, but did
+  not raise score gain per wall hour, so the default stays `off`. Crate 0.1.66.
 
 - **Neutral-synapse pruning experiment recorded as a negative result (Issue #305).**
   An opt-in `--neutral-prune` arm was built and measured with a paired A/B: equal
