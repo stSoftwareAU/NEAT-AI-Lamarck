@@ -49,6 +49,13 @@ pub enum CandidateStrategy {
     /// wins to `structural_add` (or whatever won) would overstate what the
     /// ordinary generator earns on its own.
     FollowUp,
+    /// Compensated removal of an edge whose perturbation left the error
+    /// unchanged (issue #305).
+    ///
+    /// Held apart like [`CandidateStrategy::FollowUp`]: the nomination comes
+    /// from evidence another family's probe already paid for, so crediting a
+    /// win to that family would overstate what it earns on its own.
+    NeutralPrune,
 }
 
 impl CandidateStrategy {
@@ -56,7 +63,7 @@ impl CandidateStrategy {
     ///
     /// The one list a label round-trip can be built from, so a new variant
     /// cannot be parseable in one place and unknown in another.
-    pub const ALL: [CandidateStrategy; 10] = [
+    pub const ALL: [CandidateStrategy; 11] = [
         CandidateStrategy::Backprop,
         CandidateStrategy::MeanErrorBias,
         CandidateStrategy::StatsWeight,
@@ -67,6 +74,7 @@ impl CandidateStrategy {
         CandidateStrategy::StructuralWeaken,
         CandidateStrategy::Random,
         CandidateStrategy::FollowUp,
+        CandidateStrategy::NeutralPrune,
     ];
 
     /// The strategy behind a journal label, or `None` for an unknown one.
@@ -93,6 +101,7 @@ impl CandidateStrategy {
             CandidateStrategy::StructuralWeaken => "structural_weaken",
             CandidateStrategy::Random => "random",
             CandidateStrategy::FollowUp => "follow_up",
+            CandidateStrategy::NeutralPrune => "neutral_prune",
         }
     }
 }
@@ -1503,7 +1512,7 @@ fn build_candidate(
         // Follow-up probes are planned from an accepted winner rather than from
         // a focus scan, so this generator never builds one (issue #219). See
         // `crate::followup`.
-        CandidateStrategy::FollowUp => return None,
+        CandidateStrategy::FollowUp | CandidateStrategy::NeutralPrune => return None,
     };
 
     Some(Candidate {

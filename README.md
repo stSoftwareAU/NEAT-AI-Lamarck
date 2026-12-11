@@ -373,6 +373,7 @@ Leaving these unset changes behaviour.
 | `--focus-neuron` | Pin every experiment to one neuron UUID (debug / smoke); overrides `--focus-policy`. With `--focus-neighbourhood-neurons` set, the pinned neuron is the root the region is derived from, so the batch is also aimed at its members — see [Focus-neighbourhood expansion](#focus-neighbourhood-expansion). |
 | `--structural-only` | Generate only synapse/neuron growth candidates. |
 | `--no-mirrored-sampling` | Score signed perturbation candidates alone instead of beside their `−δ` mirror (issue #203). Mirrored pairs are **on** by default; this is the A/B arm the journal's `mirrorWinRate` is read against. See [Mirrored (antithetic) sampling](#mirrored-antithetic-sampling). |
+| `--neutral-prune` | Opportunistically prune a synapse whose already-scored weight perturbation left raw error unchanged (issue #305). Off by default; opt-in arm. See [Neutral-perturbation pruning](#neutral-perturbation-pruning). |
 | `--followup-candidates` | Follow-up candidates one accepted win may spend probing its own neighbourhood (issue #219). Default `0` — **off**, the arm the burst is measured against. The probes join the ordinary batch and face the same screen and full-corpus gate; `report` prices them against the ordinary trials they ran beside. See [Local follow-up search after an accept](#local-follow-up-search-after-an-accept). |
 | `--followup-experiments` | Experiments one follow-up burst may span before it is dropped (issue #219). Default `2`; the candidate cap is spread across them, so this is what bounds a burst's wall-clock. Must be `>= 1` when `--followup-candidates` is set — `0` aborts the run rather than silently disabling the arm it was set for. |
 | `--focus-neighbourhood-neurons` | Adjacent neurons a repeatedly successful focus may expand into (issue #222). Default `0` — **off**, the isolated-focus arm the expansion is measured against. The members share the same `--candidates` budget and every candidate records the root focus and the member it targeted. See [Focus-neighbourhood expansion](#focus-neighbourhood-expansion). |
@@ -1081,6 +1082,68 @@ Note that mirroring suppresses re-proposals at the source, which is the same
 work the opt-in [failed-candidate cache](#failed-candidate-cache-economics) does
 one experiment later. On a run with both on, the cache sees fewer repeats to
 skip; its stand-down guardrail prices that and disables it if it stops paying.
+
+### Neutral-perturbation pruning
+
+Experiment, **off by default** (`--neutral-prune`, issue #305). The hypothesis,
+not yet proven, is that a single-synapse weight perturbation the run has
+already scored (any strategy, including `structural_weaken` and mirrored pairs)
+which materially changed the edge's effective contribution, yet left paired raw
+prediction error unchanged against the incumbent `baseline` in the same scorer
+batch, marks a synapse whose removal can be compensated. There is no dedicated
+scan and no new random probe. This differs from magnitude-based compaction
+(zero-weight incumbent edges are excluded) and from harmful-synapse discovery.
+
+**Detection.** Only candidates differing from the incumbent in exactly one
+synapse weight, with a finite score in the same batch as the `baseline`, count.
+*Neutral* means |Δ raw error| ≤ the run's `--min-improvement` floor, in both
+directions: any single-edge trial on the same edge in the batch that moved error
+beyond the floor vetoes the edge. *Material* means |Δw| × the source's measured
+activation standard deviation (from the focus scan's incoming-source statistics;
+|mean| when the deviation is zero) exceeds that floor. Edges without measured
+source statistics are never hinted; the source mean is never guessed. An edge
+the creature file marks `frozen`, or one into or out of a `frozen` neuron, is
+never hinted either. Hints confirmed by both sides of a mirrored pair rank
+first.
+
+**Nomination.** Each edge (from UUID, to UUID, role) is nominated once per
+incumbent. The pruned creature comes from neat-core's `prune_synapse`, with the
+measured source mean as compensation (no local rewrite). The nomination is
+declined, and the incumbent kept unchanged, when the core reports an
+uncompensated target (aggregate or `IF`), when the result carries more
+zero-weight synapses than the incumbent (no fabricated zeros, see
+NEAT-AI-core #908), when the creature fails validation, or when the edge is
+frozen.
+
+**Budget and gates.** Nominated candidates join the next experiment only if the
+incumbent is unchanged (otherwise dropped as stale). They occupy ordinary
+candidate slots, at most a quarter of `--candidates`, so the batch stays within
+the ordinary budget. They face the same screen, promote, full-corpus scoring and
+acceptance; additionally, a pruned candidate whose full-corpus raw error
+regresses beyond the floor cannot win.
+
+```mermaid
+flowchart LR
+    S["screen scores"] --> H["neutral hint"]
+    H --> N["nominate once<br/>per incumbent"]
+    N --> P["core prune_synapse"]
+    P --> B["next batch slot"]
+    B --> A["screen / promote / accept"]
+```
+
+**Journal.** With the flag on, each experiment carries `neutralPrune`
+(`hints`, `deduplicated`, `declined`, `nominated`, `attempts`, `staleDropped`,
+`errorRegressions`) and the header records `neutralPrune`. Wins and cost are
+attributed to strategy `neutral_prune` in the per-strategy economics report.
+
+**Status.** Retained as an opt-in flag, default off. Paired A/Bs at equal
+elapsed budget against current Lamarck (identical incumbent, data and `--seed`)
+on a synthetic benchmark: negative from a random incumbent (4 of 9 pairs
+positive) and positive from a pre-trained incumbent (6 of 6 pairs, mean
++0.00032 score per 240 s run). The hint targets late-stage weights, so the
+second case is the relevant one, but it is one synthetic incumbent only. The
+default is unchanged. See
+[`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
 
 ### Local follow-up search after an accept
 
@@ -2048,8 +2111,9 @@ step cap rather than on its learning rate. Questions 4–7 need the arms wired u
 [#96](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/96) and still to be
 run under [#98](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/98).
 
-The opt-in neutral-synapse pruning arm (#305) failed its paired A/B and was
-removed; the negative result is in
+The opt-in neutral-synapse pruning arm (#305) is kept as an opt-in flag
+(default off). Its paired A/B was negative from a random incumbent and positive
+(6 of 6 pairs) from a pre-trained one; both are recorded in
 [`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
 
 ## Outstanding work
@@ -2101,6 +2165,7 @@ NEAT-AI-Lamarck/
     ├── strategy_priors.rs   # operator priors carried across runs (issue #221)
     ├── mirror.rs             # mirrored (antithetic) ±δ pairs (issue #203)
     ├── followup.rs          # bounded local search after an accept (issue #219)
+    ├── neutral_prune.rs     # neutral-perturbation pruning experiment (issue #305)
     ├── neighbourhood.rs     # bounded focus-region expansion (issue #222)
     ├── structural.rs        # graph mutation primitives + residual ranking
     ├── combos.rs            # candidate merging and stacked-synapse dampening

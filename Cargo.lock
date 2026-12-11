@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_lamarck"
-version = "0.1.66"
+version = "0.1.67"
 dependencies = [
  "clap",
  "neat-core",

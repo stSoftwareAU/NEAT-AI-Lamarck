@@ -139,6 +139,12 @@ pub struct ExperimentRecord {
     /// written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUpBurst>,
+    /// The neutral-prune experiment's evidence for this round (issue #305).
+    ///
+    /// Present only under `--neutral-prune`; absent otherwise and from journals
+    /// written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neutral_prune: Option<crate::neutral_prune::NeutralPruneRecord>,
     /// The focus region this experiment proposed into, when one was derived
     /// (issue #222).
     ///
@@ -545,6 +551,9 @@ pub struct RunConfigRecord {
     /// Experiments one follow-up burst could span (issue #219).
     #[serde(default)]
     pub followup_experiments: usize,
+    /// Whether the neutral-prune experiment was on (issue #305).
+    #[serde(default)]
+    pub neutral_prune: bool,
     /// Whether the Phase-0 parity gate ran.
     pub phase0_parity: bool,
     /// Whether rejected candidate directories were kept.
@@ -681,6 +690,7 @@ impl RunConfigRecord {
             } else {
                 0
             },
+            neutral_prune: config.neutral_prune,
             phase0_parity: config.phase0_parity,
             preserve_losers: config.preserve_losers,
             max_consecutive_scorer_failures: config.max_consecutive_scorer_failures,
@@ -1630,6 +1640,11 @@ pub fn run_optimisation_cancellable(
     // `None` whenever no burst is live: follow-ups are opt-in, expire with their
     // budget, and are replaced outright by the next accept's own plan.
     let mut followup_plan: Option<FollowUpPlan> = None;
+    // Compensated-removal nominations carried between batches (issue #305).
+    // Only ever populated under `--neutral-prune`.
+    let mut neutral_prune = crate::neutral_prune::NeutralPruneLedger::new(
+        crate::neutral_prune::FrozenEdges::from_creature_json(&original_text),
+    );
     // Focus-region expansion around repeatedly successful focuses (issue #222).
     // `None` when expansion is off, which is the isolated-focus arm the feature
     // is measured against.
@@ -2114,6 +2129,7 @@ pub fn run_optimisation_cancellable(
         let mut primary_incoming: Option<Vec<crate::focus::IncomingSourceStats>> = None;
         let mut primary_ranked_sources: Option<Vec<crate::structural::RankedSource>> = None;
         let mut primary_focus_uuid: Option<String> = None;
+        let mut edge_source_stats = crate::neutral_prune::SourceStatsMap::new();
         let mut generate_ms = 0u128;
         for (index, focus_uuid) in focus_set.iter().enumerate() {
             // Focus stats, incoming-source stats and the residual source ranking
@@ -2257,6 +2273,17 @@ pub fn run_optimisation_cancellable(
                 ));
             }
             focus_limits.push(batch.limit);
+            if config.neutral_prune {
+                for source in &incoming {
+                    edge_source_stats.insert(
+                        (source.from_uuid.clone(), focus_uuid.clone()),
+                        crate::neutral_prune::EdgeSourceStats {
+                            mean: source.mean,
+                            std_dev: source.std_dev,
+                        },
+                    );
+                }
+            }
             candidates.extend(batch.candidates);
             if index == 0 {
                 primary_focus_stats = Some(focus_stats.clone());
@@ -2357,6 +2384,41 @@ pub fn run_optimisation_cancellable(
         // id would key the batch's rejections to a creature they were never
         // proposed for (issue #91).
         let experiment_incumbent_id = incumbent_id(&incumbent);
+
+        // Compensated removals nominated by an earlier batch's neutral probes
+        // occupy ordinary slots inside the budget (issue #305); follow-ups stay
+        // additive.
+        let mut neutral_record: Option<crate::neutral_prune::NeutralPruneRecord> =
+            config.neutral_prune.then(Default::default);
+        if config.neutral_prune {
+            let (pruned, stale) = neutral_prune.take_for(&experiment_incumbent_id);
+            if let Some(record) = neutral_record.as_mut() {
+                record.stale_dropped = stale;
+                record.attempts = pruned.len();
+            }
+            if !pruned.is_empty() {
+                let mut ordinary: Vec<Candidate> = Vec::new();
+                let mut probes: Vec<Candidate> = Vec::new();
+                for candidate in candidates.drain(..) {
+                    if candidate.provenance.follow_up.is_some() {
+                        probes.push(candidate);
+                    } else {
+                        ordinary.push(candidate);
+                    }
+                }
+                trim_ordinary_keeping_pairs_honest(
+                    &mut ordinary,
+                    config.candidates.saturating_sub(pruned.len()),
+                );
+                log::detail(&format!(
+                    "neutral-prune: {} compensated removal(s) take ordinary slot(s)",
+                    pruned.len()
+                ));
+                ordinary.extend(pruned);
+                ordinary.extend(probes);
+                candidates = ordinary;
+            }
+        }
         let mut cache_skipped = None;
         let mut cache_deduplicated = None;
         let mut cache_backfilled = None;
@@ -2474,7 +2536,7 @@ pub fn run_optimisation_cancellable(
 
         // Shared by the three scorer-failure paths and the screen-empty write
         // so a new journal field has one construction site (issue #139).
-        let unaccepted = UnacceptedJournal {
+        let mut unaccepted = UnacceptedJournal {
             experiment_number: experiments,
             seed: Some(seed),
             incumbent_id: experiment_incumbent_id.clone(),
@@ -2486,6 +2548,7 @@ pub fn run_optimisation_cancellable(
             candidates_requested: Some(config.candidates),
             batch_limit: Some(batch_limit),
             follow_up: followup_burst.clone(),
+            neutral_prune: neutral_record.clone(),
             neighbourhood: neighbourhood_record.clone(),
             strategy_allocation: experiment_allocation.clone(),
             analysis_ms,
@@ -2568,6 +2631,19 @@ pub fn run_optimisation_cancellable(
             // decide the promoted set, and the line they log is what states it.
             log_scorer_batch_stats_labeled(&screen_scores, screen_ms, decision.threshold, "screen");
             consecutive_scorer_failures = 0;
+            if config.neutral_prune {
+                observe_neutral_batch(
+                    &mut neutral_prune,
+                    neutral_record.as_mut(),
+                    &experiment_incumbent_id,
+                    &incumbent,
+                    &candidates,
+                    &screen_scores,
+                    &edge_source_stats,
+                    config,
+                );
+                unaccepted.neutral_prune = neutral_record.clone();
+            }
             screen_score_map = Some(
                 screen_scores
                     .iter()
@@ -2816,6 +2892,20 @@ pub fn run_optimisation_cancellable(
             }
         };
 
+        if config.neutral_prune && screen_rate.is_none() {
+            observe_neutral_batch(
+                &mut neutral_prune,
+                neutral_record.as_mut(),
+                &experiment_incumbent_id,
+                &incumbent,
+                &candidates,
+                &scores,
+                &edge_source_stats,
+                config,
+            );
+            unaccepted.neutral_prune = neutral_record.clone();
+        }
+
         consecutive_scorer_failures = 0;
         // Screen + promote, as before #113; the accept-path verification call
         // is added to it below when it runs.
@@ -2879,13 +2969,42 @@ pub fn run_optimisation_cancellable(
         let source_dir = promote_dir.as_ref().unwrap_or(&batch_dir);
         let combo_dir = config.output_dir.join(format!("combos-exp-{experiments}"));
         scorer.set_phase(ScorerCallPhase::Combo);
+        // Compensated removals are never combo members: the delta merge cannot
+        // express a removed synapse (issue #305). They compete as singles
+        // below, and only when the full-corpus error did not regress.
+        let mut prune_scores: BTreeMap<String, ScoreResult> = BTreeMap::new();
+        let mut prune_stems: Vec<String> = Vec::new();
+        let select_scores_owned: Option<BTreeMap<String, ScoreResult>> =
+            config.neutral_prune.then(|| {
+                let (rest, eligible, attempts) = crate::neutral_prune::gate_prune_scores(
+                    &incumbent,
+                    &candidates,
+                    &scores,
+                    &baseline,
+                    config.min_improvement,
+                );
+                for attempt in attempts.iter().filter(|a| a.barred) {
+                    log::detail(&format!(
+                        "neutral-prune: {} barred, full-corpus error regressed by {:.6e}",
+                        attempt.stem, attempt.error_delta
+                    ));
+                }
+                prune_stems = attempts.iter().map(|a| a.stem.clone()).collect();
+                if let Some(record) = neutral_record.as_mut() {
+                    record.error_regressions += attempts.iter().filter(|a| a.barred).count();
+                    record.attempt_outcomes = attempts;
+                }
+                prune_scores = eligible;
+                rest
+            });
+        let select_scores = select_scores_owned.as_ref().unwrap_or(&scores);
         let mut selection = match select_best_with_combinations(
             scorer,
             ComboSelectRequest {
                 training_data: &config.training_data,
                 incumbent: &incumbent,
                 candidates: &candidates,
-                scores: &scores,
+                scores: select_scores,
                 baseline: &baseline,
                 min_improvement: config.min_improvement,
                 source_dir,
@@ -2897,21 +3016,48 @@ pub fn run_optimisation_cancellable(
                 log::warn(&format!(
                     "combo selection failed: {e}; using best improving single if any"
                 ));
-                crate::combos::collect_improvers_against(&scores, &baseline, config.min_improvement)
-                    .into_iter()
-                    .next()
-                    .map(|best| ComboSelection {
-                        creature_path: source_dir.join(format!("{}.json", best.stem)),
-                        stem: best.stem,
-                        result: best.result,
-                        delta: best.delta,
-                        member_indices: vec![best.index],
-                        dampen: StackDampenReport::default(),
-                        combos_scored: 0,
-                        combos_dampened: 0,
-                    })
+                crate::combos::collect_improvers_against(
+                    select_scores,
+                    &baseline,
+                    config.min_improvement,
+                )
+                .into_iter()
+                .next()
+                .map(|best| ComboSelection {
+                    creature_path: source_dir.join(format!("{}.json", best.stem)),
+                    stem: best.stem,
+                    result: best.result,
+                    delta: best.delta,
+                    member_indices: vec![best.index],
+                    dampen: StackDampenReport::default(),
+                    combos_scored: 0,
+                    combos_dampened: 0,
+                })
             }
         };
+
+        // A compensated removal that held its full-corpus error may still win
+        // as a single when it beats whatever the ordinary selection found.
+        if let Some(best) = crate::combos::collect_improvers_against(
+            &prune_scores,
+            &baseline,
+            config.min_improvement,
+        )
+        .into_iter()
+        .next()
+            && selection.as_ref().is_none_or(|sel| best.delta > sel.delta)
+        {
+            selection = Some(ComboSelection {
+                creature_path: source_dir.join(format!("{}.json", best.stem)),
+                stem: best.stem,
+                result: best.result,
+                delta: best.delta,
+                member_indices: vec![best.index],
+                dampen: StackDampenReport::default(),
+                combos_scored: 0,
+                combos_dampened: 0,
+            });
+        }
 
         // Issue #113: an accept proposed against a remembered baseline is never
         // swapped in on that number. The winner and the incumbent are re-scored
@@ -3262,6 +3408,23 @@ pub fn run_optimisation_cancellable(
             config.min_improvement,
         );
 
+        // Issue #305: credit a removal that won, and charge the removals their
+        // share of this round's scorer time.
+        if let Some(record) = neutral_record.as_mut() {
+            if accepted
+                && winner_stem
+                    .as_ref()
+                    .is_some_and(|stem| prune_stems.contains(stem))
+            {
+                record.confirmed_improvements += 1;
+            }
+            record.marginal_cost_ms = crate::neutral_prune::marginal_cost_ms(
+                scorer_ms,
+                record.attempts,
+                candidates.len(),
+            );
+        }
+
         // A promote call that omitted the baseline still journals the score the
         // experiment was judged against, so `scores.baseline` means the same
         // thing to every reader; `baselineSource` says where it came from.
@@ -3293,6 +3456,7 @@ pub fn run_optimisation_cancellable(
                 candidates_requested: Some(config.candidates),
                 batch_limit: Some(batch_limit),
                 follow_up: followup_burst,
+                neutral_prune: neutral_record,
                 neighbourhood: neighbourhood_record,
                 strategy_allocation: experiment_allocation,
                 scores: score_map,
@@ -3543,6 +3707,7 @@ struct UnacceptedJournal {
     candidates_requested: Option<usize>,
     batch_limit: Option<BatchLimit>,
     follow_up: Option<FollowUpBurst>,
+    neutral_prune: Option<crate::neutral_prune::NeutralPruneRecord>,
     neighbourhood: Option<NeighbourhoodExpansion>,
     strategy_allocation: Option<StrategyAllocation>,
     analysis_ms: u128,
@@ -3587,6 +3752,7 @@ impl ExperimentRecord {
             candidates_requested: journal.candidates_requested,
             batch_limit: journal.batch_limit,
             follow_up: journal.follow_up.clone(),
+            neutral_prune: journal.neutral_prune.clone(),
             neighbourhood: journal.neighbourhood.clone(),
             strategy_allocation: journal.strategy_allocation.clone(),
             scores: BTreeMap::new(),
@@ -3666,6 +3832,70 @@ struct ScorerFailure<'a> {
     scorer_ms: u128,
     scorer_calls: Option<Vec<ScorerCallRecord>>,
     pending_cache_rebuild_ms: &'a mut Option<u128>,
+}
+
+/// Detect neutral hints in a scored batch and nominate compensated removals for
+/// the next one (issue #305).
+#[allow(clippy::too_many_arguments)]
+fn observe_neutral_batch(
+    ledger: &mut crate::neutral_prune::NeutralPruneLedger,
+    record: Option<&mut crate::neutral_prune::NeutralPruneRecord>,
+    incumbent_id: &str,
+    incumbent: &neat_core::CreatureExport,
+    candidates: &[Candidate],
+    scores: &BTreeMap<String, ScoreResult>,
+    source_stats: &crate::neutral_prune::SourceStatsMap,
+    config: &LamarckConfig,
+) {
+    let hints = crate::neutral_prune::detect_neutral_hints(
+        incumbent,
+        candidates,
+        scores,
+        source_stats,
+        ledger.frozen(),
+        config.min_improvement,
+    );
+    let outcome = ledger.nominate(
+        incumbent_id,
+        incumbent,
+        hints,
+        source_stats,
+        (config.candidates / 4).max(1),
+    );
+    log::detail(&format!(
+        "neutral-prune: {} hint(s), {} deduplicated, {} declined, {} nominated",
+        outcome.hints.len(),
+        outcome.deduplicated,
+        outcome.declined.len(),
+        outcome.nominated
+    ));
+    if let Some(record) = record {
+        record.hints = outcome.hints;
+        record.deduplicated = outcome.deduplicated;
+        record.declined = outcome.declined;
+        record.nominated = outcome.nominated;
+    }
+}
+
+/// Cut `ordinary` to `keep` and unpair any kept half whose twin was cut, so a
+/// half without its twin in the batch carries `mirror: None` (issues #305, #203).
+fn trim_ordinary_keeping_pairs_honest(ordinary: &mut Vec<Candidate>, keep: usize) {
+    let cut = ordinary.split_off(keep.min(ordinary.len()));
+    for candidate in ordinary.iter_mut() {
+        let Some(pair) = candidate.provenance.mirror.as_ref() else {
+            continue;
+        };
+        let twin_cut = cut.iter().any(|other| {
+            other.provenance.mirror.as_ref().is_some_and(|o| {
+                // A pair is keyed on axis and step: one axis can carry
+                // several pairs of different step sizes in a batch.
+                o.axis == pair.axis && o.role != pair.role && (o.delta + pair.delta).abs() < 1e-12
+            })
+        });
+        if twin_cut {
+            candidate.provenance.mirror = None;
+        }
+    }
 }
 
 /// Apply the one scorer-batch-failure policy (issue #139).
@@ -5928,6 +6158,290 @@ mod tests {
         assert!(encoded.contains("\"focusStats\""));
     }
 
+    /// Issue #305: the neutral-prune arm journals its record and stays within
+    /// the batch budget; with the flag off nothing is journalled.
+    #[test]
+    fn neutral_prune_arm_journals_its_record_and_keeps_the_batch_within_budget() {
+        let run = |enabled: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.neutral_prune = enabled;
+            let scorer = ScriptedScorer {
+                calls: Arc::new(Mutex::new(0)),
+            };
+            let result = run_optimisation(&config, &scorer).unwrap();
+            let header = journal_lines(&result.journal_path)
+                .into_iter()
+                .find_map(|line| match line {
+                    JournalLine::Header(header) => Some(*header),
+                    _ => None,
+                })
+                .expect("the journal carries a header");
+            let records = experiment_records(&result.journal_path);
+            let encoded = fs::read_to_string(&result.journal_path).unwrap();
+            (config, header, records, encoded)
+        };
+
+        let (config, header, records, _) = run(true);
+        assert!(header.config.neutral_prune, "the header records the arm");
+        assert!(!records.is_empty(), "run wrote at least one experiment");
+        for record in &records {
+            assert!(record.neutral_prune.is_some(), "every record carries it");
+            let burst = record.follow_up.as_ref().map(|b| b.candidates).unwrap_or(0);
+            assert!(
+                record.candidates.len() <= config.candidates + burst,
+                "pruning must not push the batch past its budget"
+            );
+        }
+        // A removal must actually reach a batch and take an ordinary slot, so
+        // the budget trim at the slot-taking call is pinned.
+        let with_removal: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|record| {
+                record
+                    .candidates
+                    .iter()
+                    .any(|c| c.strategy == CandidateStrategy::NeutralPrune)
+            })
+            .collect();
+        assert!(
+            !with_removal.is_empty(),
+            "the scripted neutral scores must nominate a removal that reaches a batch"
+        );
+        for record in with_removal {
+            let attempts = record
+                .neutral_prune
+                .as_ref()
+                .map(|n| n.attempts)
+                .unwrap_or(0);
+            assert!(
+                attempts >= 1,
+                "a batch holding a removal records its attempt"
+            );
+            let removals = record
+                .candidates
+                .iter()
+                .filter(|c| c.strategy == CandidateStrategy::NeutralPrune)
+                .count();
+            let burst = record.follow_up.as_ref().map(|b| b.candidates).unwrap_or(0);
+            assert_eq!(
+                record.candidates.len() - burst,
+                config.candidates,
+                "removals ({removals}) take ordinary slots: the batch is filled to \
+                 the budget, not extended past it"
+            );
+            assert_eq!(record.batch_limit, Some(BatchLimit::Budget));
+        }
+
+        let (_, header, records, encoded) = run(false);
+        assert!(!header.config.neutral_prune);
+        assert!(!records.is_empty());
+        for record in &records {
+            assert!(record.neutral_prune.is_none());
+        }
+        assert!(!encoded.contains("neutralPrune\":{"));
+    }
+
+    /// Scores every candidate at the baseline, except that a candidate with
+    /// fewer synapses than the baseline (a removal) improves on it when
+    /// `reward_removals` is set. Ordinary candidates are therefore always
+    /// neutral, so a removal is the only thing that can win.
+    struct RemovalScorer {
+        reward_removals: bool,
+    }
+
+    impl DirectoryScorer for RemovalScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &Path,
+            _training_data: &Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<BTreeMap<String, ScoreResult>, crate::scorer::ScorerError> {
+            const BASE_SCORE: f64 = 0.64;
+            let synapses = |stem: &str| -> usize {
+                let text = fs::read_to_string(candidates_dir.join(format!("{stem}.json")))
+                    .expect("candidate file");
+                load_creature(&text)
+                    .expect("candidate parses")
+                    .synapses
+                    .len()
+            };
+            let baseline_synapses = synapses("baseline");
+            let mut map = BTreeMap::new();
+            for entry in fs::read_dir(candidates_dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let removal = synapses(stem) < baseline_synapses;
+                let score = if self.reward_removals && removal {
+                    BASE_SCORE + 0.01
+                } else {
+                    BASE_SCORE
+                };
+                map.insert(
+                    stem.to_string(),
+                    ScoreResult {
+                        score,
+                        error: 1.0 - score,
+                        complexity_penalty: 0.0,
+                    },
+                );
+            }
+            Ok(map)
+        }
+    }
+
+    /// Issue #305: a removal that wins the round is journalled as a confirmed
+    /// improvement; an ordinary winner, or a round with no winner, is not.
+    #[test]
+    fn neutral_prune_confirmed_improvements_count_only_a_removal_winner() {
+        let run = |reward_removals: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.neutral_prune = true;
+            let result = run_optimisation(&config, &RemovalScorer { reward_removals }).unwrap();
+            experiment_records(&result.journal_path)
+        };
+
+        let confirmed = |records: &[ExperimentRecord]| -> usize {
+            records
+                .iter()
+                .filter_map(|r| r.neutral_prune.as_ref())
+                .map(|n| n.confirmed_improvements)
+                .sum()
+        };
+
+        let records = run(true);
+        let winning: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|r| {
+                r.neutral_prune
+                    .as_ref()
+                    .is_some_and(|n| n.confirmed_improvements > 0)
+            })
+            .collect();
+        assert!(
+            !winning.is_empty(),
+            "a removal with an improving full-corpus score must be confirmed"
+        );
+        for record in winning {
+            let n = record.neutral_prune.as_ref().unwrap();
+            assert_eq!(n.confirmed_improvements, 1, "one winner per round");
+            assert!(n.attempts >= 1);
+            assert!(
+                n.attempt_outcomes
+                    .iter()
+                    .any(|a| !a.barred && a.score_delta > 0.0),
+                "the winning removal improved on the baseline"
+            );
+        }
+
+        let records = run(false);
+        assert!(
+            records
+                .iter()
+                .any(|r| r.neutral_prune.as_ref().is_some_and(|n| n.attempts >= 1)),
+            "removals were still scored"
+        );
+        assert_eq!(
+            confirmed(&records),
+            0,
+            "no removal won, so none is confirmed"
+        );
+
+        // An ordinary winner must not be credited. ScriptedScorer lets the
+        // ordinary candidate-000 win the opening round, and the arm journals
+        // that round, so a 0 here pins the prune_stems filter in the
+        // confirmed-improvements increment: dropping that filter would turn
+        // this into a 1.
+        let dir = tempdir().unwrap();
+        let (creature_path, training) = tiny_setup(dir.path());
+        let mut config = reproducibility_config(creature_path, training, dir.path().join("out"));
+        config.neutral_prune = true;
+        let result = run_optimisation(
+            &config,
+            &ScriptedScorer {
+                calls: Arc::new(Mutex::new(0)),
+            },
+        )
+        .unwrap();
+        let records = experiment_records(&result.journal_path);
+        let ordinary_winners: Vec<&ExperimentRecord> = records
+            .iter()
+            .filter(|r| {
+                r.accepted
+                    && r.winner.as_ref().is_some_and(|stem| {
+                        candidate_stem_index(stem)
+                            .and_then(|i| r.candidates.get(i))
+                            .is_some_and(|c| c.strategy != CandidateStrategy::NeutralPrune)
+                    })
+            })
+            .collect();
+        assert!(
+            !ordinary_winners.is_empty(),
+            "the scripted ordinary candidate must win an accepted round"
+        );
+        for record in ordinary_winners {
+            let n = record
+                .neutral_prune
+                .as_ref()
+                .expect("the arm journals every round");
+            assert_eq!(
+                n.confirmed_improvements, 0,
+                "an ordinary winner is not a confirmed removal"
+            );
+        }
+    }
+
+    /// Issue #305: an edge the creature file marks frozen is never nominated
+    /// for removal, end to end: the same run that removes an edge when it is
+    /// free reaches no removal when every synapse is frozen.
+    #[test]
+    fn neutral_prune_never_removes_a_frozen_edge_end_to_end() {
+        let run = |frozen: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            if frozen {
+                let text = fs::read_to_string(&creature_path).unwrap();
+                fs::write(
+                    &creature_path,
+                    text.replace(r#""weight":1.0"#, r#""weight":1.0,"frozen":true"#),
+                )
+                .unwrap();
+            }
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.neutral_prune = true;
+            let scorer = RemovalScorer {
+                reward_removals: true,
+            };
+            let result = run_optimisation(&config, &scorer).unwrap();
+            let records = experiment_records(&result.journal_path);
+            let removals = records
+                .iter()
+                .flat_map(|r| &r.candidates)
+                .filter(|c| c.strategy == CandidateStrategy::NeutralPrune)
+                .count();
+            let declined = records
+                .iter()
+                .filter_map(|r| r.neutral_prune.as_ref())
+                .flat_map(|n| &n.declined)
+                .filter(|d| d.contains("frozen"))
+                .count();
+            (removals, declined)
+        };
+        let (free_removals, free_declined) = run(false);
+        assert!(free_removals > 0, "unfrozen, a removal reaches a batch");
+        assert_eq!(free_declined, 0);
+        let (frozen_removals, _) = run(true);
+        assert_eq!(frozen_removals, 0, "a frozen edge is never removed");
+    }
+
     /// Issue #108: every experiment records the budget it asked for and why the
     /// batch stopped, so an under-filled generator is visible in `report`.
     #[test]
@@ -6050,6 +6564,27 @@ mod tests {
         let legacy = encoded.replace(",\"analysisThreads\":8", "");
         let legacy: RunConfigRecord = serde_json::from_str(&legacy).unwrap();
         assert_eq!(legacy.analysis_threads, 0);
+    }
+
+    /// Issue #305: the header records the neutral-prune arm; a legacy header
+    /// without the field decodes as off.
+    #[test]
+    fn run_header_records_the_neutral_prune_arm() {
+        let on = RunConfigRecord::from_config(
+            &LamarckConfig {
+                neutral_prune: true,
+                ..LamarckConfig::default()
+            },
+            crate::baseline::DEFAULT_BASELINE_DRIFT_EPSILON,
+        );
+        let encoded = serde_json::to_string(&on).unwrap();
+        assert!(encoded.contains("\"neutralPrune\":true"), "{encoded}");
+        let decoded: RunConfigRecord = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.neutral_prune);
+        let legacy = encoded.replace("\"neutralPrune\":true,", "");
+        assert!(!legacy.contains("neutralPrune"));
+        let legacy: RunConfigRecord = serde_json::from_str(&legacy).unwrap();
+        assert!(!legacy.neutral_prune);
     }
 
     /// Issue #219: the header identifies the follow-up arm the journal came
@@ -6923,6 +7458,60 @@ mod tests {
             .collect()
     }
 
+    /// Issue #305 / #203: cutting between a pair's halves must not leave the
+    /// kept half claiming a twin that is no longer in the batch.
+    #[test]
+    fn trim_ordinary_keeps_an_intact_pair_on_the_same_axis_paired() {
+        use crate::mirror::MirrorRole::{Mirror, Original};
+        let pair = |delta: f64, role| {
+            Some(crate::mirror::MirrorPair {
+                axis: "weight:h1->o1".to_string(),
+                delta,
+                role,
+            })
+        };
+        // Two pairs of different step sizes share one axis; the cut at 3
+        // removes only the large pair's mirror half.
+        let mut ordinary = candidates_for(&["a", "a", "a", "a"]);
+        ordinary[0].provenance.mirror = pair(0.01, Original);
+        ordinary[1].provenance.mirror = pair(-0.01, Mirror);
+        ordinary[2].provenance.mirror = pair(0.2, Original);
+        ordinary[3].provenance.mirror = pair(-0.2, Mirror);
+
+        trim_ordinary_keeping_pairs_honest(&mut ordinary, 3);
+
+        assert_eq!(ordinary.len(), 3);
+        assert!(ordinary[0].provenance.mirror.is_some(), "intact pair kept");
+        assert!(ordinary[1].provenance.mirror.is_some(), "intact pair kept");
+        assert!(
+            ordinary[2].provenance.mirror.is_none(),
+            "only the split pair's kept half is unpaired"
+        );
+    }
+
+    #[test]
+    fn trim_ordinary_unpairs_a_half_whose_twin_was_cut() {
+        let pair = |axis: &str, delta: f64, role: crate::mirror::MirrorRole| {
+            Some(crate::mirror::MirrorPair {
+                axis: axis.to_string(),
+                delta,
+                role,
+            })
+        };
+        let mut ordinary = candidates_for(&["a", "a", "b", "b"]);
+        ordinary[0].provenance.mirror = pair("x", 0.1, crate::mirror::MirrorRole::Original);
+        ordinary[1].provenance.mirror = pair("x", -0.1, crate::mirror::MirrorRole::Mirror);
+        ordinary[2].provenance.mirror = pair("y", 0.1, crate::mirror::MirrorRole::Original);
+        ordinary[3].provenance.mirror = pair("y", -0.1, crate::mirror::MirrorRole::Mirror);
+
+        trim_ordinary_keeping_pairs_honest(&mut ordinary, 3);
+
+        assert_eq!(ordinary.len(), 3);
+        assert!(ordinary[0].provenance.mirror.is_some());
+        assert!(ordinary[1].provenance.mirror.is_some());
+        assert!(ordinary[2].provenance.mirror.is_none());
+    }
+
     /// Issue #109: each focus is judged on its own candidates, never on the
     /// best of the whole batch.
     #[test]
@@ -7093,6 +7682,7 @@ mod tests {
             candidates_requested: Some(4),
             batch_limit: Some(BatchLimit::Budget),
             follow_up: None,
+            neutral_prune: None,
             neighbourhood: None,
             strategy_allocation: None,
             analysis_ms: 10,
