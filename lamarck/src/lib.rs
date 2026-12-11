@@ -126,10 +126,11 @@ pub use scale::{
     derived_focus_count, sublinear_budget,
 };
 pub use scorer::{
-    ExternalScorer, PromoteDecision, RecordingScorer, ScoreResult, ScoreSample,
-    accepts_improvement, accepts_improvement_delta, log_scorer_batch_stats,
-    screen_promote_decision, screen_promote_decision_against, screen_promote_stems, select_winner,
-    select_winner_against, write_promote_batch, write_promote_batch_without_baseline,
+    CohortPath, CohortTally, ExternalScorer, PromoteDecision, RecordingScorer, ScoreResult,
+    ScoreSample, ScorerCohortMode, accepts_improvement, accepts_improvement_delta,
+    log_scorer_batch_stats, screen_promote_decision, screen_promote_decision_against,
+    screen_promote_stems, select_winner, select_winner_against, write_promote_batch,
+    write_promote_batch_without_baseline,
 };
 pub use scorer_cost::{
     CallCostFit, ScorerCallCost, ScorerCallCostAccumulator, ScorerCallPhase, ScorerCallRecord,

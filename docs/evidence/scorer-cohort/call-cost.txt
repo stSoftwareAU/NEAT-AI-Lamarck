@@ -1,0 +1,18 @@
+# scorer_call_cost_bench on the public synthetic fixture (synthetic-cohort-fixture.py --seed 1), full corpus,
+# sizes 0,1,29 candidates (+ baseline), 2 repeats per sweep; order off, all, off, all; shared container host.
+# Command: scorer_call_cost_bench <creature.json> <data> <rust_scorer v1.1.117> 0,1,29 1 2 <mode>
+== off (sweep 1)
+fixed ms/call 6, marginal ms/creature 18, mean ms 206 over 6 calls (mean 11 creatures), r^2 1.0000
+== all (sweep 1)
+fixed ms/call 6, marginal ms/creature 10, mean ms 120 over 6 calls, r^2 0.9999
+cohort tally: {"requestedCalls":6,"hostedCalls":6,"fallbackCalls":0,"unreportedCalls":0,"failedCalls":0,"fallbackReasons":{},"meanActivationRatio":0.7584089926502378}
+== off (sweep 2)
+fixed ms/call 11, marginal ms/creature 18, mean ms 212 over 6 calls, r^2 0.9991
+== all (sweep 2)
+fixed ms/call 6, marginal ms/creature 11, mean ms 126 over 6 calls, r^2 0.9999
+cohort tally: identical to sweep 1 (6 requested, 6 hosted, 0 fallback)
+
+# Real-scorer fallback check (recurrent copy of the fixture, forwardOnly=false), Lamarck release binary,
+# --scorer-cohort all --timeout-seconds 20 --seed 1:
+scorer cohort mode all: 5 requested, 0 hosted, 5 fallback, 0 unreported, 0 failed; mean activation ratio n/a; fallback reasons: creature 'baseline' is recurrent (forwardOnly=false) (x5)
+--scorer-cohort was requested but the scorer never hosted a cohort; every call used directory mode or failed

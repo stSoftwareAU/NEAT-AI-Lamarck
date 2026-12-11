@@ -604,6 +604,14 @@ pub struct RunConfigRecord {
     /// Resident-footprint ceiling in bytes when the cache was on (issue #92).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_cache_max_bytes: Option<usize>,
+    /// `--scorer-cohort` arm in force (`off`, `screen` or `all`; issue #306).
+    ///
+    /// The mode changes which scorer code path produces the recorded scores, so
+    /// the journal must identify the arm. `None` — what a journal written
+    /// before the knob existed reports — ran with the scorer's directory mode,
+    /// i.e. `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scorer_cohort: Option<String>,
 }
 
 /// `skip_serializing_if` helper for a flag that is omitted when unset.
@@ -712,6 +720,7 @@ impl RunConfigRecord {
                 .failed_cache
                 .then_some(config.failed_cache_stand_down_window),
             failed_cache_max_bytes: config.failed_cache.then_some(config.failed_cache_max_bytes),
+            scorer_cohort: Some(config.scorer_cohort.label().to_string()),
         }
     }
 }
@@ -4364,6 +4373,7 @@ pub fn score_single_creature_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ScorerCohortMode;
     use crate::scorer::ScoreResult;
     use crate::validate::LAMARCK_VALIDATE_OPTIONS;
     use neat_core::parse_creature_json;
@@ -6624,6 +6634,49 @@ mod tests {
         let legacy: RunConfigRecord = serde_json::from_str(&legacy).unwrap();
         assert_eq!(legacy.followup_candidates, 0);
         assert_eq!(legacy.followup_experiments, 0);
+    }
+
+    /// Issue #306: the header identifies the `--scorer-cohort` arm — the mode
+    /// changes the recorded scores, so without it an `all` run and an `off`
+    /// run are indistinguishable and a replay cannot select the same path.
+    #[test]
+    fn run_header_records_the_scorer_cohort_arm() {
+        let default = RunConfigRecord::from_config(
+            &LamarckConfig::default(),
+            crate::baseline::DEFAULT_BASELINE_DRIFT_EPSILON,
+        );
+        assert_eq!(default.scorer_cohort.as_deref(), Some("off"));
+        let encoded_default = serde_json::to_string(&default).unwrap();
+        assert!(
+            encoded_default.contains("\"scorerCohort\":\"off\""),
+            "default arm missing from the encoded header: {encoded_default}"
+        );
+
+        for (mode, label) in [
+            (ScorerCohortMode::Screen, "screen"),
+            (ScorerCohortMode::All, "all"),
+        ] {
+            let record = RunConfigRecord::from_config(
+                &LamarckConfig {
+                    scorer_cohort: mode,
+                    ..LamarckConfig::default()
+                },
+                crate::baseline::DEFAULT_BASELINE_DRIFT_EPSILON,
+            );
+            let encoded = serde_json::to_string(&record).unwrap();
+            assert!(
+                encoded.contains(&format!("\"scorerCohort\":\"{label}\"")),
+                "{label} arm missing from the encoded header: {encoded}"
+            );
+            let decoded: RunConfigRecord = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded.scorer_cohort.as_deref(), Some(label));
+        }
+
+        // Journals written before the knob existed ran off and must still parse.
+        let legacy = encoded_default.replace(",\"scorerCohort\":\"off\"", "");
+        assert!(!legacy.contains("scorerCohort"));
+        let legacy: RunConfigRecord = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(legacy.scorer_cohort, None);
     }
 
     /// Seed replay must survive parallel analysis at every thread count (#107).

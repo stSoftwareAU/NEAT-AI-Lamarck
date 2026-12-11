@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+
 - **Opt-in neutral-synapse pruning arm retained (Issue #305).**
   `--neutral-prune` (off by default, crate 0.1.66) nominates an edge for a
   mean-compensated `prune_synapse` removal when an already-scored
@@ -22,6 +23,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (removals accepted as the winner) and charges `marginalCostMs`, the
   removals' share of the round's scorer time. A synapse the creature marks
   `frozen`, or one touching a `frozen` neuron, is never hinted or removed.
+- **Opt-in `--scorer-cohort <off|screen|all>` (Issue #306).** Default `off` keeps
+  the scorer's directory mode on every call. `screen` uses the scorer's cohort
+  mode only on screen subsample calls; promote, Phase-0 and every full-corpus
+  call that decides acceptance stay on directory mode. `all` uses it on every
+  call. Acceptance policy is unchanged. Needs NEAT-AI-scorer v1.1.117+
+  (stSoftwareAU/NEAT-AI-scorer#683); the scorer falls back to directory mode,
+  with a stated reason, for unsupported creatures. Lamarck forwards the scorer's
+  stderr, tallies each cohort call as hosted, fallback, unreported or failed,
+  logs one `scorer cohort mode` summary at the end of the run and warns when
+  cohort mode was requested but never hosted. The run-header `config` records the
+  arm as `scorerCohort`. `scorer_call_cost_bench` takes an
+  optional seventh `COHORT` argument. Adds `scripts/run-scorer-cohort-ab.sh`
+  (paired off/screen/all A/B) and `scripts/synthetic-cohort-fixture.py` (public
+  synthetic creature and corpus). On the public synthetic fixture cohort mode cut
+  scorer ms per candidate by about 34–43 % with identical acceptances, but did
+  not raise score gain per wall hour, so the default stays `off`. Crate 0.1.66.
+
+- **Neutral-synapse pruning experiment recorded as a negative result (Issue #305).**
+  An opt-in `--neutral-prune` arm was built and measured with a paired A/B: equal
+  elapsed budget, identical incumbent, data and `--seed`, real NEAT-AI-scorer. It
+  won only 4 of 9 pairs, with a mean of −0.00049 score per 120 s run. That is no
+  repeatable gain per hour, so, as the issue requires, the experiment code was
+  removed and the evidence kept in `docs/neutral-prune-economics.md`.
+
 
 - **Opt-in production-refine arm for the #266 weight bench (Issue #266).**
   `Arm::ProductionRefine` (`lamarck/src/weight_bench/production.rs`) drives the
