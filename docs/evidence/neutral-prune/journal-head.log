@@ -1,0 +1,27 @@
+# Per run, summed over experiments.jsonl by the experiments' neutralPrune records (head build 5d94440). rounds/accepted count every experiment.
+# attempts = removals scored (screen and full corpus); outcomes = attemptOutcomes entries (removals scored on the full corpus); meanErrorDelta/meanScoreDelta over outcomes; marginalShare = marginalCostMs / scorerMs
+A s1 on rounds=1493 accepted=108 hints=1925 dedup=1783 nominated=142 attempts=140 stale=1 errReg=5 declined=0 confirmed=5 outcomes=15 barred=5 scoreDeltaPositive=10 meanErrorDelta=2.415e-06 meanScoreDelta=-2.405e-06 synapseDeltaSum=-15 marginalCostMs=187 scorerMs=65578 marginalShare=0.0029
+A s1 off rounds=1468 accepted=46
+A s2 on rounds=1531 accepted=96 hints=1950 dedup=1851 nominated=99 attempts=98 stale=1 errReg=3 declined=0 confirmed=2 outcomes=9 barred=3 scoreDeltaPositive=6 meanErrorDelta=1.901e-06 meanScoreDelta=-1.891e-06 synapseDeltaSum=-9 marginalCostMs=141 scorerMs=65409 marginalShare=0.0022
+A s2 off rounds=1524 accepted=52
+A s3 on rounds=1543 accepted=59 hints=1998 dedup=1868 nominated=130 attempts=130 stale=0 errReg=7 declined=0 confirmed=0 outcomes=14 barred=7 scoreDeltaPositive=6 meanErrorDelta=5.688e-06 meanScoreDelta=-5.678e-06 synapseDeltaSum=-14 marginalCostMs=185 scorerMs=65882 marginalShare=0.0028
+A s3 off rounds=1528 accepted=61
+A s4 on rounds=1625 accepted=117 hints=2098 dedup=1927 nominated=171 attempts=170 stale=1 errReg=6 declined=0 confirmed=5 outcomes=15 barred=6 scoreDeltaPositive=7 meanErrorDelta=3.986e-06 meanScoreDelta=-3.976e-06 synapseDeltaSum=-15 marginalCostMs=200 scorerMs=67797 marginalShare=0.0029
+A s4 off rounds=1602 accepted=63
+B s1 on rounds=1525 accepted=23 hints=1736 dedup=1659 nominated=77 attempts=77 stale=0 errReg=2 declined=0 confirmed=2 outcomes=13 barred=2 scoreDeltaPositive=10 meanErrorDelta=-4.681e-07 meanScoreDelta=4.781e-07 synapseDeltaSum=-13 marginalCostMs=121 scorerMs=67757 marginalShare=0.0018
+B s1 off rounds=1491 accepted=21
+B s2 on rounds=1592 accepted=27 hints=1859 dedup=1775 nominated=84 attempts=83 stale=1 errReg=3 declined=0 confirmed=2 outcomes=10 barred=3 scoreDeltaPositive=7 meanErrorDelta=1.014e-05 meanScoreDelta=-1.013e-05 synapseDeltaSum=-10 marginalCostMs=99 scorerMs=67924 marginalShare=0.0015
+B s2 off rounds=1535 accepted=26
+B s3 on rounds=1598 accepted=17 hints=1859 dedup=1704 nominated=155 attempts=154 stale=1 errReg=3 declined=0 confirmed=2 outcomes=15 barred=3 scoreDeltaPositive=10 meanErrorDelta=1.626e-06 meanScoreDelta=-1.616e-06 synapseDeltaSum=-15 marginalCostMs=197 scorerMs=67845 marginalShare=0.0029
+B s3 off rounds=1550 accepted=46
+B s4 on rounds=1665 accepted=27 hints=1880 dedup=1730 nominated=150 attempts=150 stale=0 errReg=4 declined=0 confirmed=2 outcomes=20 barred=4 scoreDeltaPositive=13 meanErrorDelta=1.377e-05 meanScoreDelta=-1.376e-05 synapseDeltaSum=-20 marginalCostMs=208 scorerMs=69302 marginalShare=0.0030
+B s4 off rounds=1641 accepted=10
+# 'neat_ai_lamarck report' neutral_prune strategy row per on run: wins appearancesTotal appearancesInAccepted
+A s1 on neutral_prune wins 5 appearances 140 inAccepted 14
+A s2 on neutral_prune wins 2 appearances 98 inAccepted 9
+A s3 on neutral_prune wins 0 appearances 130 inAccepted 3
+A s4 on neutral_prune wins 5 appearances 170 inAccepted 14
+B s1 on neutral_prune wins 2 appearances 77 inAccepted 6
+B s2 on neutral_prune wins 2 appearances 83 inAccepted 4
+B s3 on neutral_prune wins 2 appearances 154 inAccepted 7
+B s4 on neutral_prune wins 2 appearances 150 inAccepted 5
