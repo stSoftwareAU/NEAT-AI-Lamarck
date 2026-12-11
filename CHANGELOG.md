@@ -16,7 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Paired A/Bs at equal elapsed budget: negative from a random incumbent (4 of 9
   pairs, mean −0.00049 per 120 s run), positive from a pre-trained incumbent
   (6 of 6 pairs, mean +0.00032 per 240 s run, about +0.0048 score per hour).
-  Synthetic benchmark only; see `docs/neutral-prune-economics.md`.
+  A third A/B, on the head build from two pre-trained incumbents, was positive
+  on one (4 of 4 pairs) but not repeated on the other (1 of 4 pairs), so the
+  gain does not yet repeat across incumbents.
+  Synthetic benchmark only; see `docs/neutral-prune-economics.md`. The
+  `docs/evidence/neutral-prune/results-head.log` and `journal-head.log` files
+  record it with the per-attempt fields.
   Each round's `neutralPrune` journal record now lists every scored removal
   (`attemptOutcomes`: full-corpus error, score and synapse-count deltas, and
   whether the error gate barred it). It also counts `confirmedImprovements`

@@ -5,6 +5,7 @@
 # Replay: ab.sh <lamarck built from this branch (or 11204dd)> <rust_scorer> <workdir> 120 1 2 3
 # Pre-trained replay: train gen.py's creature.json for 600 s (--seed 305 --candidates 24),
 #   copy that best.json over creature.json, then ab.sh <lamarck> <rust_scorer> <workdir> 240 1 2 3
+# Two-incumbent replay (third A/B): train two workdirs with --seed 305 and --seed 306, then ab.sh ... 240 1 2 3 4 in each.
 set -euo pipefail
 L=$1; S=$2; W=$3; BUDGET=$4; shift 4
 export NEAT_SCORER_GPU=off

@@ -1133,16 +1133,18 @@ flowchart LR
 
 **Journal.** With the flag on, each experiment carries `neutralPrune`
 (`hints`, `deduplicated`, `declined`, `nominated`, `attempts`, `staleDropped`,
-`errorRegressions`) and the header records `neutralPrune`. Wins and cost are
-attributed to strategy `neutral_prune` in the per-strategy economics report.
+`errorRegressions`, `attemptOutcomes`, `confirmedImprovements`,
+`marginalCostMs`) and the header records `neutralPrune`. `attemptOutcomes`
+lists each full-corpus-scored removal's error, score and synapse-count deltas,
+and whether it was barred. `marginalCostMs` is the removals' share of the
+round's scorer time. Wins and cost are attributed to strategy `neutral_prune`
+in the per-strategy economics report.
 
-**Status.** Retained as an opt-in flag, default off. Paired A/Bs at equal
-elapsed budget against current Lamarck (identical incumbent, data and `--seed`)
-on a synthetic benchmark: negative from a random incumbent (4 of 9 pairs
-positive) and positive from a pre-trained incumbent (6 of 6 pairs, mean
-+0.00032 score per 240 s run). The hint targets late-stage weights, so the
-second case is the relevant one, but it is one synthetic incumbent only. The
-default is unchanged. See
+**Status.** Retained as an opt-in flag, default off. Paired A/Bs on a synthetic
+benchmark: negative from a random incumbent (4 of 9 pairs), positive from
+pre-trained incumbent A (10 of 10 pairs over two builds) but not repeated on a
+second pre-trained incumbent B (1 of 4 pairs, mean −0.00003 per 240 s run). The
+gain is incumbent-dependent, and the default is unchanged. See
 [`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
 
 ### Local follow-up search after an accept
@@ -2112,8 +2114,9 @@ step cap rather than on its learning rate. Questions 4–7 need the arms wired u
 run under [#98](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/98).
 
 The opt-in neutral-synapse pruning arm (#305) is kept as an opt-in flag
-(default off). Its paired A/B was negative from a random incumbent and positive
-(6 of 6 pairs) from a pre-trained one; both are recorded in
+(default off). Its paired A/Bs were negative from a random incumbent, positive
+on one pre-trained incumbent (10 of 10 pairs), and not repeated on a second
+(1 of 4 pairs). The gain is incumbent-dependent. All are recorded in
 [`docs/neutral-prune-economics.md`](docs/neutral-prune-economics.md).
 
 ## Outstanding work

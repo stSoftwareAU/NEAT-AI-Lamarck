@@ -8,21 +8,25 @@ for a compensated removal through neat-core's `prune_synapse` with
 `PruneStats::mean`. The issue's rule was to keep the arm only on a repeatable
 positive score gain per hour.
 
-Two paired A/Bs were run. The first, from a random incumbent, was negative. The
-second, from a pre-trained incumbent, was positive in every pair. This document
-is the record of both.
+Three paired A/Bs were run. The first, from a random incumbent, was negative. The
+second, from a pre-trained incumbent, was positive in every pair. The third, on
+the head build from two pre-trained incumbents, was positive on one (4 of 4
+pairs) and not repeated on the other (1 of 4). This document is the record of
+all three.
 
 ## Verdict
 
-**Retained as an opt-in flag, default off.** The hint targets late-stage
-weights, where perturbations go neutral because the creature is already well
-trained. A pre-trained incumbent is that case, and there the arm gained in
-**6 of 6 pairs**: a mean of **+0.00032 full-corpus score per 240 s run
-(about +0.0048 score per hour)**, with lower error in every
-pair and never more synapses (fewer in 5 of 6). From a random start (first A/B) ordinary strategies dominate and the
-arm lost 5 of 9 pairs, so that result does not decide the question. No default
-is changed. The evidence is one synthetic incumbent, so enabling it by default
-needs a production measurement.
+**Retained as an opt-in flag, default off; the gain is incumbent-dependent and
+not yet repeatable across incumbents.** Across the second and third A/Bs, all
+pre-trained pairs (14) show **11 positive**. Incumbent A (seed-305 training,
+both builds) was positive in **10 of 10 pairs**. Incumbent B (seed-306
+training, third A/B) was positive in **1 of 4 pairs**, with a mean of
+**−0.0000269 per 240 s run (about −0.0004 per hour)**, and `on` ended with
+fewer synapses in all 4 pairs. The removals themselves are cheap: 0.15–0.30% of
+scorer time per run (`marginalCostMs` ÷ `scorerMs`). From a random start (first
+A/B) ordinary strategies dominate and the arm lost 5 of 9 pairs, so that result
+does not decide the question. No default is changed. Enabling by default needs
+a repeatable gain across incumbents.
 
 ## First A/B: random incumbent (negative)
 
@@ -130,16 +134,73 @@ and seeds 1–3 and 4–6 run as two concurrent `ab.sh` invocations (two pairs a
 time, both arms of a pair equally loaded). The `<lamarck>` binary was built from
 `11204dd`, the pre-removal implementation identical to the restored code.
 
+## Third A/B: head build, two pre-trained incumbents (mixed)
+
+- **Paired arms:** `neat_ai_lamarck` built from `5d94440` (this branch's base
+  head, which carries the per-attempt journal fields), NEAT-AI-scorer `Develop`
+  `c6af5d9`, both release builds without LTO. The same `gen.py` corpus is used.
+- **Incumbent A:** the `gen.py` creature trained for 600 s by current Lamarck
+  (`--seed 305 --candidates 24`), scoring 0.9849483560 with 358 synapses. This is
+  the same recipe as the second A/B. It differs slightly from that incumbent
+  because training is time-bounded and the host was loaded.
+- **Incumbent B:** the same, with `--seed 306`, scoring 0.9822927941 with 342
+  synapses. Both incumbents were trained concurrently.
+- **Budget:** 240 s per arm, seeds 1–4, `--candidates 24`. Incumbents A and B ran
+  as two concurrent `ab.sh` invocations (two pairs at a time, both arms of a pair
+  equally loaded).
+
+| Incumbent | Seed | Off score | On score | On − off | Per hour | Synapses off / on |
+|-----------|------|-----------|----------|----------|----------|-------------------|
+| A | 1 | 0.9850566764 | 0.9855581417 | +0.0005015 | +0.00752 | 364 / 358 |
+| A | 2 | 0.9850904725 | 0.9856422734 | +0.0005518 | +0.00828 | 362 / 359 |
+| A | 3 | 0.9851245677 | 0.9851258205 | +0.0000013 | +0.00002 | 361 / 361 |
+| A | 4 | 0.9851147828 | 0.9858041313 | +0.0006893 | +0.01034 | 360 / 360 |
+| B | 1 | 0.9823611646 | 0.9823511300 | −0.0000100 | −0.00015 | 345 / 341 |
+| B | 2 | 0.9823941451 | 0.9823706081 | −0.0000235 | −0.00035 | 343 / 342 |
+| B | 3 | 0.9824493718 | 0.9823310836 | −0.0001183 | −0.00177 | 346 / 343 |
+| B | 4 | 0.9823186479 | 0.9823627946 | +0.0000441 | +0.00066 | 346 / 345 |
+
+Per hour is the per-run delta × 15. Means: incumbent A **+0.0004360 per run
+(+0.0065 per hour)**; incumbent B **−0.0000269 per run (−0.0004 per hour)**.
+Final error moves opposite to score in every pair.
+
+### Journal figures (per-attempt fields)
+
+Per `on` run, from
+[`journal-head.log`](evidence/neutral-prune/journal-head.log):
+
+| Run | Hints | Dedup | Nominated | Attempts | Full-corpus removals | Barred | Confirmed | Synapse Δ (sum) | Marginal cost ms / scorer ms |
+|-----|-------|-------|-----------|----------|----------------------|--------|-----------|-----------------|------------------------------|
+| A1 | 1925 | 1783 | 142 | 140 | 15 | 5 | 5 | −15 | 187 / 65578 |
+| A2 | 1950 | 1851 | 99 | 98 | 9 | 3 | 2 | −9 | 141 / 65409 |
+| A3 | 1998 | 1868 | 130 | 130 | 14 | 7 | 0 | −14 | 185 / 65882 |
+| A4 | 2098 | 1927 | 171 | 170 | 15 | 6 | 5 | −15 | 200 / 67797 |
+| B1 | 1736 | 1659 | 77 | 77 | 13 | 2 | 2 | −13 | 121 / 67757 |
+| B2 | 1859 | 1775 | 84 | 83 | 10 | 3 | 2 | −10 | 99 / 67924 |
+| B3 | 1859 | 1704 | 155 | 154 | 15 | 3 | 2 | −15 | 197 / 67845 |
+| B4 | 1880 | 1730 | 150 | 150 | 20 | 4 | 2 | −20 | 208 / 69302 |
+
+"Attempts" counts removals scored at all (screen included). "Full-corpus
+removals" counts `attemptOutcomes` entries, and "Barred" are those the error
+gate refused. "Confirmed" is `confirmedImprovements`. No nomination was declined,
+and 0–1 were dropped stale per run. Confirmed removals are few (0–5 per run), so
+most of A's gain is downstream: `on` accepted 59–117 rounds against 46–63 for
+`off` on A, while B's acceptances were 17–27 `on` against 10–46 `off`. The mean
+full-corpus score delta per removal was slightly negative on every run except
+B1 (range −1.4e-5 to +4.8e-7). Raw files:
+[`results-head.log`](evidence/neutral-prune/results-head.log) and
+[`journal-head.log`](evidence/neutral-prune/journal-head.log).
+
 ## Limits
 
 - Synthetic public benchmark only. The production creature and corpus are not
   available.
-- One incumbent, six seeds, 240 s runs. Per-hour figures are the per-run delta
-  scaled by 15, not measured over an hour.
+- Two incumbents (A in two A/Bs, B in one), 14 pre-trained pairs, 240 s runs.
+  Per-hour figures are the per-run delta scaled by 15, not measured over an hour.
 - The host was shared (two pairs at a time), so timings are indicative.
-- The gain is small in absolute terms (about +0.0048 score per hour).
-- No default change: the flag stays off until a production incumbent shows a
-  repeatable positive paired gain.
+- The gain is small in absolute terms: about +0.0048 to +0.0065 score per hour on incumbent A, and none on incumbent B.
+- No default change: the flag stays off until the gain repeats across
+  incumbents. A production incumbent is still unmeasured.
 
 ## Reproduce
 
@@ -152,6 +213,10 @@ time, both arms of a pair equally loaded). The `<lamarck>` binary was built from
    `creature.json` and `data` with `--timeout-seconds 600 --seed 305
    --candidates 24`, then copy its `best.json` over `creature.json`. Then run
    `ab.sh <lamarck> <rust_scorer> <workdir> 240 1 2 3` and `… 4 5 6`.
+4. For the third A/B, train two incumbents in separate workdirs from the same
+   `gen.py` output, one with `--seed 305` and one with `--seed 306`. Then run
+   `ab.sh <lamarck> <rust_scorer> <workdir> 240 1 2 3 4` in each workdir.
 
-`<lamarck>` is a `neat_ai_lamarck` built from this branch (commit `11204dd` is
-the pre-removal implementation and behaves identically).
+`<lamarck>` is a `neat_ai_lamarck` built from this branch (the third A/B used
+`5d94440`; commit `11204dd` is the pre-removal implementation and behaves
+identically).
