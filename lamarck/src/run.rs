@@ -4832,6 +4832,93 @@ mod tests {
         }
     }
 
+    /// Issue #318: the tiny creature with every neuron `"frozen":true` when
+    /// `frozen` is set, and no frozen flag at all otherwise.
+    fn write_tiny_creature(dir: &Path, frozen: bool) -> (PathBuf, PathBuf) {
+        let (creature_path, training) = tiny_setup(dir);
+        let flag = if frozen { r#","frozen":true"# } else { "" };
+        fs::write(
+            &creature_path,
+            format!(
+                r#"{{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {{"type":"hidden","uuid":"h1","bias":0.1,"squash":"IDENTITY"{flag}}},
+                {{"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"{flag}}}
+              ],
+              "synapses":[
+                {{"fromUUID":"input-0","toUUID":"h1","weight":1.0}},
+                {{"fromUUID":"h1","toUUID":"o1","weight":1.0}}
+              ]
+            }}"#
+            ),
+        )
+        .unwrap();
+        (creature_path, training)
+    }
+
+    /// Neuron `(uuid, type, squash)` and synapse `(from, to, type)` keys of a
+    /// written creature, sorted.
+    #[allow(clippy::type_complexity)]
+    fn topology_of(
+        text: &str,
+    ) -> (
+        Vec<(String, String, Option<String>)>,
+        Vec<(String, String, Option<String>)>,
+    ) {
+        let c = parse_creature_json(text).unwrap();
+        let mut neurons: Vec<_> = c
+            .neurons
+            .iter()
+            .map(|n| (n.uuid.clone(), n.neuron_type.clone(), n.squash.clone()))
+            .collect();
+        let mut synapses: Vec<_> = c
+            .synapses
+            .iter()
+            .map(|s| {
+                (
+                    s.from_uuid.clone(),
+                    s.to_uuid.clone(),
+                    s.synapse_type.clone(),
+                )
+            })
+            .collect();
+        neurons.sort();
+        synapses.sort();
+        (neurons, synapses)
+    }
+
+    /// Issue #318: a run that rewards growth still leaves a fully frozen
+    /// creature's neurons and synapses exactly as they were; the control
+    /// without frozen flags does grow.
+    #[test]
+    fn frozen_topology_survives_a_growth_run() {
+        let run = |frozen: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = write_tiny_creature(dir.path(), frozen);
+            let input = fs::read_to_string(&creature_path).unwrap();
+            let config = LamarckConfig {
+                max_experiments: Some(3),
+                timeout: Duration::from_secs(5),
+                candidates: 12,
+                ..base_config(creature_path, training, dir.path().join("out"))
+            };
+            let result = run_optimisation(&config, &GrowthScorer).unwrap();
+            let best = fs::read_to_string(&result.best_path).unwrap();
+            (input, best, result.acceptances)
+        };
+
+        let (input, best, acceptances) = run(false);
+        assert!(acceptances >= 1, "the unfrozen control must accept growth");
+        assert!(
+            topology_of(&best).0.len() > topology_of(&input).0.len(),
+            "the unfrozen control must grow: {best}"
+        );
+
+        let (input, best, _) = run(true);
+        assert_eq!(topology_of(&best), topology_of(&input), "{best}");
+    }
+
     /// Issue #218: an adaptive run journals the slots it allocated, and the
     /// header records the knobs that drew them — so the A/B arm a journal came
     /// from is identifiable from the journal alone.

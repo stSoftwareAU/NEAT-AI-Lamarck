@@ -38,7 +38,9 @@ pub type SourceStatsMap = HashMap<(String, String), EdgeSourceStats>;
 ///
 /// Used to keep frozen structure out of removal (issue #305: [`Self::blocks`]
 /// covers frozen synapses and any synapse into or out of a frozen neuron) and
-/// to re-attach `"frozen": true` to written creatures (issue #313).
+/// to re-attach `"frozen": true` to written creatures (issue #313), and to
+/// refuse any candidate that breaks the frozen contract ([`Self::breach`],
+/// issue #318).
 ///
 /// `CreatureExport` carries no `frozen` flag, so the set is read once from the
 /// raw creature JSON, using the same `frozen` keys on `neurons[]` and
@@ -109,6 +111,104 @@ impl FrozenEdges {
     /// True when nothing is frozen.
     pub fn is_empty(&self) -> bool {
         self.neurons.is_empty() && self.synapses.is_empty()
+    }
+
+    /// Why `candidate` breaks the frozen contract against `incumbent`, or `None` (issue #318).
+    ///
+    /// A frozen neuron stays, with its type and squash. No synapse on frozen
+    /// structure ([`Self::blocks`]) is added, removed or retargeted. A frozen
+    /// value (a frozen neuron's bias or a frozen synapse's weight) changes only
+    /// as an explicit refit: exactly one finite value per candidate, which the
+    /// caller then scores.
+    pub fn breach(&self, incumbent: &CreatureExport, candidate: &CreatureExport) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let cand_neurons: HashMap<&str, &neat_core::NeuronExport> = candidate
+            .neurons
+            .iter()
+            .map(|n| (n.uuid.as_str(), n))
+            .collect();
+        let mut changed: Vec<String> = Vec::new();
+        let mut last_after = 0.0_f64;
+        let mut note = |what: String, before: f64, after: f64| {
+            if !(before == after) {
+                changed.push(what);
+                last_after = after;
+            }
+        };
+        for n in incumbent
+            .neurons
+            .iter()
+            .filter(|n| self.is_frozen_neuron(&n.uuid))
+        {
+            let Some(c) = cand_neurons.get(n.uuid.as_str()) else {
+                return Some(format!("removes frozen neuron {}", n.uuid));
+            };
+            if c.neuron_type != n.neuron_type {
+                return Some(format!("changes the type of frozen neuron {}", n.uuid));
+            }
+            if c.squash != n.squash {
+                return Some(format!("changes the squash of frozen neuron {}", n.uuid));
+            }
+            note(format!("bias of frozen neuron {}", n.uuid), n.bias, c.bias);
+        }
+
+        let guarded = |s: &'_ neat_core::SynapseExport| {
+            self.blocks(&s.from_uuid, &s.to_uuid, &s.synapse_type)
+        };
+        let key = |s: &'_ neat_core::SynapseExport| -> (String, String, Option<String>) {
+            (
+                s.from_uuid.clone(),
+                s.to_uuid.clone(),
+                s.synapse_type.clone(),
+            )
+        };
+        let cand_edges: HashMap<(String, String, Option<String>), f64> = candidate
+            .synapses
+            .iter()
+            .filter(|s| guarded(s))
+            .map(|s| (key(s), s.weight))
+            .collect();
+        let mut inc_edges: HashSet<(String, String, Option<String>)> = HashSet::new();
+        for s in incumbent.synapses.iter().filter(|s| guarded(s)) {
+            let k = key(s);
+            match cand_edges.get(&k) {
+                None => {
+                    return Some(format!(
+                        "removes or retargets synapse {} -> {} on frozen structure",
+                        s.from_uuid, s.to_uuid
+                    ));
+                }
+                Some(&after) => {
+                    if self.is_frozen_synapse(&s.from_uuid, &s.to_uuid, &s.synapse_type) {
+                        note(
+                            format!("weight of frozen synapse {} -> {}", s.from_uuid, s.to_uuid),
+                            s.weight,
+                            after,
+                        );
+                    }
+                }
+            }
+            inc_edges.insert(k);
+        }
+        for s in candidate.synapses.iter().filter(|s| guarded(s)) {
+            if !inc_edges.contains(&key(s)) {
+                return Some(format!(
+                    "adds synapse {} -> {} on frozen structure",
+                    s.from_uuid, s.to_uuid
+                ));
+            }
+        }
+
+        match changed.len() {
+            0 => None,
+            1 if last_after.is_finite() => None,
+            1 => Some(format!("refits {} to a non-finite value", changed[0])),
+            n => Some(format!(
+                "changes {n} frozen values in one candidate; a refit carries one"
+            )),
+        }
     }
 }
 

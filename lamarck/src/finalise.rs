@@ -7,6 +7,13 @@
 //! It runs once per completed candidate (a structural edit or a weight-update
 //! batch), never per edge, and never scans the corpus.
 //!
+//! It also refuses any candidate that breaks the frozen contract (issue #318)
+//! against the incumbent, before and after compaction: a frozen neuron is
+//! never removed or changed in type or squash, no synapse on frozen structure
+//! is added, removed or retargeted, and at most one frozen value (a frozen
+//! bias or weight) changes, to a finite value, as an explicit refit that the
+//! caller scores. The rule is owned by `FrozenEdges::breach`.
+//!
 //! A zero edge the incumbent carries only trips compaction when core keeps it
 //! there on purpose (a *required* zero): whether it stays required depends on
 //! the rest of the candidate, so the completed edit has to be re-judged by
@@ -35,7 +42,8 @@ pub enum Finalised {
     Compacted(CreatureExport),
     /// Once finalised the candidate is the incumbent again: nothing to score.
     Pointless,
-    /// No emittable creature; the reason names the cause.
+    /// No emittable creature (including a frozen-contract breach, issue #318);
+    /// the reason names the cause.
     Refused(String),
 }
 
@@ -118,6 +126,9 @@ impl<'a> Finaliser<'a> {
     }
 
     fn decide(&mut self, candidate: &CreatureExport) -> Finalised {
+        if let Some(reason) = self.frozen.breach(self.incumbent, candidate) {
+            return Finalised::Refused(reason);
+        }
         // Fast path: no new or required exact-zero edge, so no core call.
         let introduces_zero = candidate.synapses.iter().any(|s| {
             s.weight == 0.0
@@ -148,23 +159,8 @@ impl<'a> Finaliser<'a> {
             }
         };
 
-        let survivors: HashSet<EdgeKey> = cleaned
-            .creature
-            .synapses
-            .iter()
-            .map(|s| edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type))
-            .collect();
-        for s in &candidate.synapses {
-            if self
-                .frozen
-                .blocks(&s.from_uuid, &s.to_uuid, &s.synapse_type)
-                && !survivors.contains(&edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type))
-            {
-                return Finalised::Refused(format!(
-                    "compaction would remove frozen edge {} -> {}",
-                    s.from_uuid, s.to_uuid
-                ));
-            }
+        if let Some(reason) = self.frozen.breach(self.incumbent, &cleaned.creature) {
+            return Finalised::Refused(format!("compaction {reason}"));
         }
 
         let mut out = cleaned.creature;
@@ -647,5 +643,160 @@ mod tests {
             f.summary().as_deref(),
             Some("finalise: 1 compacted, 1 pointless, 1 refused of 4")
         );
+    }
+
+    // Issue #318: the frozen contract.
+
+    const H1_FROZEN: &str =
+        r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY","frozen":true}"#;
+
+    fn contract_text() -> String {
+        let mut s = base_synapses();
+        s.push(r#"{"fromUUID":"input-1","toUUID":"o1","weight":0.5,"frozen":true}"#.to_string());
+        json(&[H1_FROZEN, O1], &s, "")
+    }
+
+    /// Parsed incumbent and its frozen set.
+    fn contract() -> (CreatureExport, FrozenEdges) {
+        let text = contract_text();
+        (
+            parse_creature_json(&text).unwrap(),
+            FrozenEdges::from_creature_json(&text),
+        )
+    }
+
+    /// Assert the candidate is refused with `needle` under the frozen set and
+    /// kept (the control) without it.
+    fn assert_refused_with_control(cand: &CreatureExport, needle: &str) {
+        let (inc, frozen) = contract();
+        match Finaliser::new(&inc, &frozen).finalise(cand) {
+            Finalised::Refused(reason) => assert!(reason.contains(needle), "{reason}"),
+            other => panic!("expected Refused({needle}), got {other:?}"),
+        }
+        let none = no_frozen();
+        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+    }
+
+    fn assert_kept_with_control(cand: &CreatureExport) {
+        let (inc, frozen) = contract();
+        assert_eq!(
+            Finaliser::new(&inc, &frozen).finalise(cand),
+            Finalised::Kept
+        );
+        let none = no_frozen();
+        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+    }
+
+    #[test]
+    fn frozen_neuron_removal_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.neurons.retain(|n| n.uuid != "h1");
+        cand.synapses
+            .retain(|s| s.from_uuid != "h1" && s.to_uuid != "h1");
+        assert_refused_with_control(&cand, "removes frozen neuron h1");
+    }
+
+    #[test]
+    fn frozen_neuron_squash_and_type_changes_are_refused() {
+        let (inc, _) = contract();
+        let mut squash = inc.clone();
+        squash.neurons[0].squash = Some("TANH".to_string());
+        assert_refused_with_control(&squash, "squash");
+        let mut kind = inc.clone();
+        kind.neurons[0].neuron_type = "constant".to_string();
+        assert_refused_with_control(&kind, "type");
+    }
+
+    #[test]
+    fn synapse_added_on_frozen_neuron_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses.push(neat_core::SynapseExport {
+            from_uuid: "input-1".to_string(),
+            to_uuid: "h1".to_string(),
+            weight: 0.5,
+            synapse_type: None,
+        });
+        assert_refused_with_control(&cand, "adds synapse");
+    }
+
+    #[test]
+    fn synapse_retargeted_off_frozen_neuron_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[1].from_uuid = "input-0".to_string();
+        assert_refused_with_control(&cand, "removes or retargets");
+    }
+
+    #[test]
+    fn unfrozen_weight_touching_frozen_neuron_is_not_a_frozen_value() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[0].weight = 2.0;
+        cand.synapses[1].weight = -3.0;
+        assert_kept_with_control(&cand);
+    }
+
+    #[test]
+    fn single_finite_refit_is_kept() {
+        let (inc, _) = contract();
+        let mut weight_refit = inc.clone();
+        weight_refit.synapses[2].weight = 0.75;
+        assert_kept_with_control(&weight_refit);
+        let mut bias_refit = inc.clone();
+        bias_refit.neurons[0].bias = 0.25;
+        assert_kept_with_control(&bias_refit);
+    }
+
+    #[test]
+    fn two_frozen_values_in_one_candidate_are_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[2].weight = 0.75;
+        cand.neurons[0].bias = 0.25;
+        assert_refused_with_control(&cand, "a refit carries one");
+    }
+
+    #[test]
+    fn non_finite_refit_is_refused() {
+        let (inc, _) = contract();
+        for bad in [f64::INFINITY, f64::NAN] {
+            let mut weight = inc.clone();
+            weight.synapses[2].weight = bad;
+            let (_, frozen) = contract();
+            match Finaliser::new(&inc, &frozen).finalise(&weight) {
+                Finalised::Refused(reason) => assert!(reason.contains("non-finite"), "{reason}"),
+                other => panic!("expected Refused, got {other:?}"),
+            }
+            let mut bias = inc.clone();
+            bias.neurons[0].bias = bad;
+            match Finaliser::new(&inc, &frozen).finalise(&bias) {
+                Finalised::Refused(reason) => assert!(reason.contains("non-finite"), "{reason}"),
+                other => panic!("expected Refused, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn refused_refit_does_not_drop_another() {
+        let (inc, frozen) = contract();
+        let mut a = inc.clone();
+        a.synapses[2].weight = 0.75;
+        let mut both = inc.clone();
+        both.synapses[2].weight = 0.9;
+        both.neurons[0].bias = 0.25;
+        let mut b = inc.clone();
+        b.neurons[0].bias = -0.5;
+        let mut f = Finaliser::new(&inc, &frozen);
+        let out = f.finalise_candidates(vec![
+            candidate(a, "refit-a"),
+            candidate(both, "both"),
+            candidate(b, "refit-b"),
+        ]);
+        let names: Vec<&str> = out.iter().map(|c| c.provenance.mutation.as_str()).collect();
+        assert_eq!(names, vec!["refit-a", "refit-b"]);
+        assert_eq!(f.tally().refused, 1);
+        assert_eq!(f.tally().kept, 2);
     }
 }
