@@ -2176,6 +2176,7 @@ NEAT-AI-Lamarck/
     ├── neighbourhood.rs     # bounded focus-region expansion (issue #222)
     ├── structural.rs        # graph mutation primitives + residual ranking
     ├── combos.rs            # candidate merging and stacked-synapse dampening
+    ├── finalise.rs          # canonical zero-weight finalisation before scoring (issue #301)
     ├── grafts.rs            # structural graft store and phase-G replay
     ├── scorer.rs
     ├── scorer_cost.rs      # fixed vs marginal per-call scorer cost (issue #112)
