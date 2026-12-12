@@ -469,6 +469,8 @@ pub struct ComboSelectRequest<'a> {
     pub source_dir: &'a Path,
     /// Working directory for combination JSON + scoring.
     pub combo_work_dir: &'a Path,
+    /// Frozen edges the finaliser must never remove.
+    pub frozen: &'a crate::neutral_prune::FrozenEdges,
 }
 
 /// Among full-corpus improvers, score combinations in parallel and pick the best.
@@ -487,6 +489,7 @@ pub fn select_best_with_combinations(
         min_improvement,
         source_dir,
         combo_work_dir,
+        frozen,
     } = request;
     let improvers = collect_improvers_against(scores, baseline, min_improvement);
     if improvers.is_empty() {
@@ -524,6 +527,7 @@ pub fn select_best_with_combinations(
     let mut stem_to_members: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut stem_to_dampen: BTreeMap<String, StackDampenReport> = BTreeMap::new();
     let mut combos_dampened = 0usize;
+    let mut finaliser = crate::finalise::Finaliser::new(incumbent, frozen);
     for (ci, idxs) in index_sets.iter().enumerate() {
         let mut variants: Vec<&CreatureExport> = Vec::with_capacity(idxs.len());
         let mut member_indices = Vec::with_capacity(idxs.len());
@@ -550,6 +554,9 @@ pub fn select_best_with_combinations(
         if !dampen.is_empty() {
             combos_dampened += 1;
         }
+        let Some(merged) = finaliser.finalised_creature(&merged, &format!("combo {stem}")) else {
+            continue;
+        };
         write_creature_json(&combo_work_dir.join(format!("{stem}.json")), &merged)?;
         stem_to_members.insert(stem.clone(), member_indices);
         stem_to_dampen.insert(stem, dampen);
@@ -1092,6 +1099,7 @@ mod tests {
                 min_improvement: 1e-6,
                 source_dir: &source,
                 combo_work_dir: &dir.path().join("combos"),
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap()
@@ -1102,6 +1110,117 @@ mod tests {
         assert_eq!(best.combos_scored, 1);
         assert_eq!(best.combos_dampened, 0); // different targets → no stack dampen
         assert!(best.dampen.is_empty());
+    }
+
+    fn improving_scores(n: usize) -> BTreeMap<String, ScoreResult> {
+        let mut scores = BTreeMap::new();
+        scores.insert(
+            "baseline".into(),
+            ScoreResult {
+                score: 0.5,
+                error: 0.5,
+                complexity_penalty: 0.0,
+            },
+        );
+        for i in 0..n {
+            scores.insert(
+                format!("candidate-{i:03}"),
+                ScoreResult {
+                    score: 0.5 + 2e-6,
+                    error: 0.5 - 2e-6,
+                    complexity_penalty: 0.0,
+                },
+            );
+        }
+        scores
+    }
+
+    #[test]
+    fn combo_is_finalised_before_it_is_written() {
+        let dir = tempdir().unwrap();
+        let base = tiny();
+        let mut a = base.clone();
+        a.synapses[0].weight = 0.0;
+        let mut b = base.clone();
+        b.synapses.push(SynapseExport {
+            from_uuid: "input-0".into(),
+            to_uuid: "o1".into(),
+            weight: 0.02,
+            synapse_type: None,
+        });
+        let candidates = vec![cand(a), cand(b)];
+        let source = dir.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        let scores = improving_scores(2);
+        let combo_work = dir.path().join("combos");
+        select_best_with_combinations(
+            &ComboBoostScorer,
+            ComboSelectRequest {
+                training_data: dir.path(),
+                incumbent: &base,
+                candidates: &candidates,
+                scores: &scores,
+                baseline: scores.get("baseline").expect("the test batch carries one"),
+                min_improvement: 1e-6,
+                source_dir: &source,
+                combo_work_dir: &combo_work,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
+            },
+        )
+        .unwrap();
+        let written =
+            parse_creature_json(&fs::read_to_string(combo_work.join("combo-000-k2.json")).unwrap())
+                .unwrap();
+        assert!(written.synapses.iter().all(|s| s.weight != 0.0));
+        let kept = written
+            .synapses
+            .iter()
+            .find(|s| s.from_uuid == "input-0" && s.to_uuid == "o1")
+            .expect("the surviving change is present");
+        assert_eq!(kept.weight, 0.02);
+    }
+
+    #[test]
+    fn combo_that_collapses_to_the_incumbent_is_not_written() {
+        let dir = tempdir().unwrap();
+        let base = tiny();
+        let mut a = base.clone();
+        a.synapses.push(SynapseExport {
+            from_uuid: "input-1".into(),
+            to_uuid: "h1".into(),
+            weight: 0.0,
+            synapse_type: None,
+        });
+        let mut b = base.clone();
+        b.synapses.push(SynapseExport {
+            from_uuid: "input-1".into(),
+            to_uuid: "o1".into(),
+            weight: 0.0,
+            synapse_type: None,
+        });
+        let candidates = vec![cand(a), cand(b)];
+        let source = dir.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        let scores = improving_scores(2);
+        let combo_work = dir.path().join("combos");
+        let best = select_best_with_combinations(
+            &ComboBoostScorer,
+            ComboSelectRequest {
+                training_data: dir.path(),
+                incumbent: &base,
+                candidates: &candidates,
+                scores: &scores,
+                baseline: scores.get("baseline").expect("the test batch carries one"),
+                min_improvement: 1e-6,
+                source_dir: &source,
+                combo_work_dir: &combo_work,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
+            },
+        )
+        .unwrap()
+        .expect("the single is still a selection");
+        assert_eq!(best.combos_scored, 0);
+        assert!(!combo_work.join("combo-000-k2.json").exists());
     }
 
     /// Scorer that rewards two new edges into the same target (stacked case).
@@ -1217,6 +1336,7 @@ mod tests {
                 min_improvement: 1e-6,
                 source_dir: &source,
                 combo_work_dir: &combo_work,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap()
@@ -1357,6 +1477,7 @@ mod tests {
                 min_improvement: 1e-6,
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap()
@@ -1395,6 +1516,7 @@ mod tests {
                 min_improvement: 1e-6,
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap()
@@ -1462,6 +1584,7 @@ mod tests {
                 min_improvement: 1e-6,
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .expect_err("a combo call that returns no baseline must fail loudly");

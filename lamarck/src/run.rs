@@ -1645,6 +1645,7 @@ pub fn run_optimisation_cancellable(
     let mut neutral_prune = crate::neutral_prune::NeutralPruneLedger::new(
         crate::neutral_prune::FrozenEdges::from_creature_json(&original_text),
     );
+    let frozen = neutral_prune.frozen().clone();
     // Focus-region expansion around repeatedly successful focuses (issue #222).
     // `None` when expansion is off, which is the isolated-focus arm the feature
     // is measured against.
@@ -1738,6 +1739,7 @@ pub fn run_optimisation_cancellable(
             scorer,
             GraftReplayRequest {
                 host: &incumbent,
+                frozen: &frozen,
                 store,
                 training_data: &config.training_data,
                 work_dir: &work,
@@ -2419,6 +2421,9 @@ pub fn run_optimisation_cancellable(
                 candidates = ordinary;
             }
         }
+        // Finalise once per completed candidate, before fingerprint, cache key and scoring.
+        let mut finaliser = crate::finalise::Finaliser::new(&incumbent, &frozen);
+        candidates = finaliser.finalise_candidates(candidates);
         let mut cache_skipped = None;
         let mut cache_deduplicated = None;
         let mut cache_backfilled = None;
@@ -2458,7 +2463,9 @@ pub fn run_optimisation_cancellable(
                 config.candidates.saturating_add(followup_probes),
                 unix_now(),
                 cancel,
-                |wanted| generate_candidates(&gen_ctx, wanted, &mut rng),
+                |wanted| {
+                    finaliser.finalise_candidates(generate_candidates(&gen_ctx, wanted, &mut rng))
+                },
             );
             if filtered.short_batch && !filtered.cancelled {
                 log::warn(&format!(
@@ -2489,15 +2496,17 @@ pub fn run_optimisation_cancellable(
                 ..ExperimentCost::default()
             };
             candidates = filtered.candidates;
-            // Journal the probes the batch actually carries: the cache can drop
-            // one as known-failed, and a burst record that counted it would
-            // name a candidate no reader can find in `candidates[]`.
-            if let Some(burst) = followup_burst.as_mut() {
-                burst.candidates = candidates
-                    .iter()
-                    .filter(|candidate| candidate.provenance.follow_up.is_some())
-                    .count();
-            }
+        }
+        if let Some(summary) = finaliser.summary() {
+            log::detail(&summary);
+        }
+        // Journal the probes the batch actually carries: the cache or finalisation
+        // can drop one, and a burst record that counted it would name a missing candidate.
+        if let Some(burst) = followup_burst.as_mut() {
+            burst.candidates = candidates
+                .iter()
+                .filter(|candidate| candidate.provenance.follow_up.is_some())
+                .count();
         }
 
         // Every candidate of an expanded experiment says which region it came
@@ -3009,6 +3018,7 @@ pub fn run_optimisation_cancellable(
                 min_improvement: config.min_improvement,
                 source_dir,
                 combo_work_dir: &combo_dir,
+                frozen: &frozen,
             },
         ) {
             Ok(s) => s,

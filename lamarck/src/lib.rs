@@ -14,6 +14,7 @@ pub mod chunks;
 pub mod combos;
 pub mod config;
 pub mod failed_cache;
+pub mod finalise;
 pub mod focus;
 pub mod followup;
 pub mod grafts;

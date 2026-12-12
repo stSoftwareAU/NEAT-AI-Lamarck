@@ -496,6 +496,8 @@ grafts are retired. New structural accepts are recorded back into the store —
 for a combo accept, each structural member is recorded at its **solo** weights,
 never the dampened merge, so replay cannot double-dampen.
 
+Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
+
 ### Creature validation gate
 
 `neat_core::creature_validate` is the single definition of a valid creature —
@@ -2174,6 +2176,7 @@ NEAT-AI-Lamarck/
     ├── neighbourhood.rs     # bounded focus-region expansion (issue #222)
     ├── structural.rs        # graph mutation primitives + residual ranking
     ├── combos.rs            # candidate merging and stacked-synapse dampening
+    ├── finalise.rs          # canonical zero-weight finalisation before scoring (issue #301)
     ├── grafts.rs            # structural graft store and phase-G replay
     ├── scorer.rs
     ├── scorer_cost.rs      # fixed vs marginal per-call scorer cost (issue #112)
