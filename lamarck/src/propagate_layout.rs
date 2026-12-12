@@ -595,8 +595,10 @@ mod tests {
 
     /// The learning signal `MIXED_AGGREGATES` accumulated over its six records
     /// with the pre-#929 trainer (`IF` / `MINIMUM` / `MAXIMUM` linearised in
-    /// this crate before the loop), printed with `{:?}`. Moving the selection into neat-core
-    /// must not change a single bit of it.
+    /// this crate before the loop), printed with `{:?}`. Moving the selection
+    /// into neat-core must not change it: every count and flag matches
+    /// exactly, and every number within float rounding (see
+    /// [`assert_debug_close`]).
     const MIXED_AGGREGATES_SIGNAL: &str = "LearningSignal { biases: [BiasSignal { count: 6.0, total_adjusted_bias: -48.846315428614616, no_change: false }, BiasSignal { count: 5.0, total_adjusted_bias: -0.6352668926119804, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 11.603973925113678, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -11.074091508984566, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 11.919941678643227, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 0.919307429343462, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -15.46040853485465, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -1.5457128919661045, no_change: false }], weights: [WeightSignal { count: 6.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.8000000268220901, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -44.923723101615906, total_negative_adjusted_value: -2.622591719031334 }, WeightSignal { count: 5.0, total_positive_activation: 2.5, total_negative_activation: 1.199999988079071, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -1.131298005580902, total_negative_adjusted_value: -0.84486024081707 }, WeightSignal { count: 5.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.600000023841858, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -4.489792913198471, total_negative_adjusted_value: -0.3434373289346695 }, WeightSignal { count: 6.0, total_positive_activation: 3.600000023841858, total_negative_activation: 1.199999988079071, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: 7.957085192203522, total_negative_adjusted_value: -0.6731109321117401 }, WeightSignal { count: 0.0, total_positive_activation: 0.0, total_negative_activation: 0.0, count_positive: 0.0, count_negative: 0.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 1.2959522306919098, total_negative_activation: 0.5716699957847595, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: -1.8493642807006836, total_negative_adjusted_value: -0.4568251967430115 }, WeightSignal { count: 3.0, total_positive_activation: 0.5900000333786011, total_negative_activation: 1.6799998879432678, count_positive: 1.0, count_negative: 2.0, total_positive_adjusted_value: 0.28459590673446655, total_negative_adjusted_value: -0.7401097416877747 }, WeightSignal { count: 3.0, total_positive_activation: 2.0, total_negative_activation: 0.8999999761581421, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: -7.688227832317352, total_negative_adjusted_value: -0.31373393535614014 }, WeightSignal { count: 2.0, total_positive_activation: 0.0, total_negative_activation: 0.9769912958145142, count_positive: 0.0, count_negative: 2.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -1.1260296702384949 }, WeightSignal { count: 3.0, total_positive_activation: 0.0, total_negative_activation: 3.4299997687339783, count_positive: 0.0, count_negative: 3.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 7.8845409750938416 }, WeightSignal { count: 1.0, total_positive_activation: 0.0, total_negative_activation: 1.0, count_positive: 0.0, count_negative: 1.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -0.4979584813117981 }, WeightSignal { count: 2.0, total_positive_activation: 0.049958374351263046, total_negative_activation: 0.40532130002975464, count_positive: 1.0, count_negative: 1.0, total_positive_adjusted_value: -0.03193144127726555, total_negative_adjusted_value: 0.3257347345352173 }, WeightSignal { count: 1.0, total_positive_activation: 1.3700000047683716, total_negative_activation: 0.0, count_positive: 1.0, count_negative: 0.0, total_positive_adjusted_value: -0.33634674549102783, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 3.0999999046325684, total_negative_activation: 0.15000000596046448, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 2.9737926721572876, total_negative_adjusted_value: -0.10918775945901871 }, WeightSignal { count: 6.0, total_positive_activation: 2.0907617807388306, total_negative_activation: 1.7803359925746918, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -5.551798775792122, total_negative_adjusted_value: -0.9064013659954071 }, WeightSignal { count: 6.0, total_positive_activation: 0.0, total_negative_activation: 3.8593893349170685, count_positive: 0.0, count_negative: 6.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -5.728441819548607 }, WeightSignal { count: 6.0, total_positive_activation: 3.3083653301000595, total_negative_activation: 0.034598350524902344, count_positive: 5.0, count_negative: 1.0, total_positive_adjusted_value: -10.938260540366173, total_negative_adjusted_value: -0.029716860502958298 }, WeightSignal { count: 6.0, total_positive_activation: 1.4752248227596283, total_negative_activation: 0.17247086763381958, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -1.1052721962332726, total_negative_adjusted_value: 0.09644768387079239 }, WeightSignal { count: 6.0, total_positive_activation: 3.549999922513962, total_negative_activation: 1.6500000059604645, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -16.070669442415237, total_negative_adjusted_value: -0.6557522118091583 }] }";
 
     #[test]
@@ -631,7 +633,73 @@ mod tests {
         )
         .unwrap();
         let printed = format!("{learning:?}");
-        assert_eq!(printed, MIXED_AGGREGATES_SIGNAL);
+        assert_debug_close(&printed, MIXED_AGGREGATES_SIGNAL);
+    }
+
+    /// Split a `{:?}` dump into its text with every number replaced by `#`,
+    /// and the numbers in order.
+    fn split_numbers(dump: &str) -> (String, Vec<f64>) {
+        let mut skeleton = String::new();
+        let mut numbers = Vec::new();
+        let mut chars = dump.char_indices().peekable();
+        while let Some((start, c)) = chars.next() {
+            let starts_number = c.is_ascii_digit()
+                || (c == '-' && chars.peek().is_some_and(|(_, n)| n.is_ascii_digit()));
+            if !starts_number {
+                skeleton.push(c);
+                continue;
+            }
+            let mut end = start + c.len_utf8();
+            while let Some(&(i, n)) = chars.peek() {
+                if !(n.is_ascii_digit() || matches!(n, '.' | 'e' | 'E' | '-' | '+')) {
+                    break;
+                }
+                end = i + n.len_utf8();
+                chars.next();
+            }
+            numbers.push(dump[start..end].parse().expect("a number in the dump"));
+            skeleton.push('#');
+        }
+        (skeleton, numbers)
+    }
+
+    /// The two `{:?}` dumps have the same shape and the same numbers within
+    /// float rounding.
+    ///
+    /// The signal runs through TANH, whose `f32` result can differ in its
+    /// last bit between platforms' maths libraries, so a bit-exact golden
+    /// passes on one machine and fails on another. A real change to how
+    /// aggregates are trained moves these sums far more than 1e-5.
+    fn assert_debug_close(actual: &str, expected: &str) {
+        let (actual_shape, actual_numbers) = split_numbers(actual);
+        let (expected_shape, expected_numbers) = split_numbers(expected);
+        assert_eq!(actual_shape, expected_shape, "the dumps differ in shape");
+        assert_eq!(actual_numbers.len(), expected_numbers.len());
+        for (index, (a, e)) in actual_numbers.iter().zip(&expected_numbers).enumerate() {
+            let tolerance = 1e-6 + 1e-5 * a.abs().max(e.abs());
+            assert!(
+                (a - e).abs() <= tolerance,
+                "number {index} differs: {a} vs {e}\nactual: {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn assert_debug_close_tells_rounding_from_a_real_change() {
+        let golden = "S { count: 6.0, total: -13.571812763810158, flag: false }";
+        assert_debug_close(
+            "S { count: 6.0, total: -13.571820393204689, flag: false }",
+            golden,
+        );
+        for changed in [
+            "S { count: 6.0, total: -13.58, flag: false }",
+            "S { count: 5.0, total: -13.571812763810158, flag: false }",
+            "S { count: 6.0, total: -13.571812763810158, flag: true }",
+            "S { count: 6.0, total: 1e-3, flag: false }",
+        ] {
+            let caught = std::panic::catch_unwind(|| assert_debug_close(changed, golden));
+            assert!(caught.is_err(), "{changed} passed as rounding");
+        }
     }
 
     #[test]
