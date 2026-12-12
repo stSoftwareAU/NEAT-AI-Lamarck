@@ -34,14 +34,17 @@ pub struct EdgeSourceStats {
 /// Source statistics keyed by `(from_uuid, to_uuid)`.
 pub type SourceStatsMap = HashMap<(String, String), EdgeSourceStats>;
 
-/// Edges the run must never nominate for removal: frozen synapses, and any
-/// synapse into or out of a frozen neuron (issue #305).
+/// The creature's frozen set: frozen neurons and frozen synapses.
+///
+/// Used to keep frozen structure out of removal (issue #305: [`Self::blocks`]
+/// covers frozen synapses and any synapse into or out of a frozen neuron) and
+/// to re-attach `"frozen": true` to written creatures (issue #313).
 ///
 /// `CreatureExport` carries no `frozen` flag, so the set is read once from the
 /// raw creature JSON, using the same `frozen` keys on `neurons[]` and
 /// `synapses[]` that neat-core's compaction tags honour. Edges are identified
 /// by `(fromUUID, toUUID, type)` and neurons by uuid, both stable across a run.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FrozenEdges {
     neurons: HashSet<String>,
     synapses: HashSet<(String, String, Option<String>)>,
@@ -79,13 +82,28 @@ impl FrozenEdges {
 
     /// True when the edge is frozen or touches a frozen neuron.
     pub fn blocks(&self, from_uuid: &str, to_uuid: &str, synapse_type: &Option<String>) -> bool {
-        self.neurons.contains(from_uuid)
-            || self.neurons.contains(to_uuid)
-            || self.synapses.contains(&(
-                from_uuid.to_string(),
-                to_uuid.to_string(),
-                synapse_type.clone(),
-            ))
+        self.is_frozen_neuron(from_uuid)
+            || self.is_frozen_neuron(to_uuid)
+            || self.is_frozen_synapse(from_uuid, to_uuid, synapse_type)
+    }
+
+    /// True when the neuron with this uuid is itself flagged frozen.
+    pub fn is_frozen_neuron(&self, uuid: &str) -> bool {
+        self.neurons.contains(uuid)
+    }
+
+    /// True when exactly this `(from, to, type)` synapse is flagged frozen.
+    pub fn is_frozen_synapse(
+        &self,
+        from_uuid: &str,
+        to_uuid: &str,
+        synapse_type: &Option<String>,
+    ) -> bool {
+        self.synapses.contains(&(
+            from_uuid.to_string(),
+            to_uuid.to_string(),
+            synapse_type.clone(),
+        ))
     }
 
     /// True when nothing is frozen.

@@ -4709,6 +4709,86 @@ mod tests {
         );
     }
 
+    /// `tiny_neuron_tagged_setup` shape with neuron `h1` and synapse
+    /// `h1 -> o1` marked `"frozen":true` (issue #313).
+    fn tiny_frozen_setup(dir: &Path) -> (PathBuf, PathBuf) {
+        let (creature_path, training) = tiny_setup(dir);
+        fs::write(
+            &creature_path,
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h1","bias":0.1,"squash":"IDENTITY","frozen":true},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h1","weight":1.0},
+                {"fromUUID":"h1","toUUID":"o1","weight":1.0,"frozen":true}
+              ],
+              "tags":[{"name":"name","value":"Yara Richardson"}]
+            }"#,
+        )
+        .unwrap();
+        (creature_path, training)
+    }
+
+    /// Assert the frozen flags of `tiny_frozen_setup` in a written creature.
+    fn assert_frozen_flags_written(text: &str) {
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        let neuron = |uuid: &str| {
+            value["neurons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["uuid"] == uuid)
+                .unwrap_or_else(|| panic!("no neuron {uuid}"))
+                .clone()
+        };
+        let synapse = |from: &str, to: &str| {
+            value["synapses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["fromUUID"] == from && s["toUUID"] == to)
+                .unwrap_or_else(|| panic!("no synapse {from} -> {to}"))
+                .clone()
+        };
+        assert_eq!(neuron("h1")["frozen"], true);
+        assert!(neuron("o1").get("frozen").is_none());
+        assert_eq!(synapse("h1", "o1")["frozen"], true);
+        assert!(synapse("input-0", "h1").get("frozen").is_none());
+    }
+
+    /// Issue #313: an accept rewrites `best.json` and the `winners/` copy from
+    /// the `CreatureExport`, which carries no `frozen` — the source's flags must
+    /// still be there.
+    #[test]
+    fn best_json_and_winners_preserve_frozen_flags() {
+        let dir = tempdir().unwrap();
+        let (creature_path, training) = tiny_frozen_setup(dir.path());
+        let out = dir.path().join("out");
+        let config = LamarckConfig {
+            max_experiments: Some(2),
+            ..base_config(creature_path, training, out.clone())
+        };
+        let scorer = ScriptedScorer {
+            calls: Arc::new(Mutex::new(0)),
+        };
+        let result = run_optimisation(&config, &scorer).unwrap();
+        assert!(
+            result.acceptances >= 1,
+            "the run must accept, or best.json is only the verbatim source copy"
+        );
+
+        assert_frozen_flags_written(&fs::read_to_string(&result.best_path).unwrap());
+        let winner = fs::read_dir(out.join("winners"))
+            .unwrap()
+            .flatten()
+            .next()
+            .expect("an accept writes a winners/ copy");
+        assert_frozen_flags_written(&fs::read_to_string(winner.path()).unwrap());
+    }
+
     /// Rewards structural growth: a candidate with more neurons than the
     /// baseline scores better, so the accepted winner is one Lamarck grew.
     struct GrowthScorer;

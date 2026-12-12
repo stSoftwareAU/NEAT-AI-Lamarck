@@ -1555,9 +1555,10 @@ Projected onto a production run with the per-call costs #112 fitted, that is
 ≈6% of scorer time.
 
 An accepted winner becomes the incumbent immediately: `best.json` is rewritten
-with the creature's `tags` re-attached and a run-summary `lamarck` tag,
-a copy is kept under `winners/`, structural accepts are recorded into the graft
-store, and creature-specific analysis is recomputed next iteration.
+with the creature's `tags` and `frozen` flags re-attached and a run-summary
+`lamarck` tag, a copy is kept under `winners/`, structural accepts are recorded
+into the graft store, and creature-specific analysis is recomputed next
+iteration.
 
 **Provenance survives the write.** `CreatureExport` carries neither the
 creature's `tags` nor `neurons[].tags`, so both are read off the source JSON
@@ -1572,6 +1573,13 @@ them — e.g. `🦒 Lamarck · grown by 🧩 structural_add_neuron · 🎯 o1 ·
 Neurons inherited from the source are never restamped: another program's
 `discovered` / `discovery-comment` / `intelligentDesign` tags are its own.
 
+The `frozen` flags survive the same way (issue #313). The export types have no
+`frozen` field either, so the source's frozen set — neurons by `uuid`, synapses
+by `(fromUUID, toUUID, type)`, only a boolean `true` counting — is read once and
+`"frozen": true` is re-attached by identity to each neuron and synapse still
+present in the written creature. Removed structure is not re-created, and
+nothing the source did not freeze gains a `frozen` key.
+
 **The creature-level `uuid` does not survive the write** (issue #196). That uuid
 is a v5 content hash over the neurons and synapses, and restructuring the
 creature is Lamarck's entire job — add a neuron, split a synapse or nudge a
@@ -1585,9 +1593,9 @@ the key per-neuron tags are stored under — and is preserved exactly.
 
 ```mermaid
 flowchart LR
-    S["source creature.json<br/>uuid + tags + neurons[].tags"] --> M["CreatureMeta<br/>tags + neuron_tags{uuid → tags}"]
+    S["source creature.json<br/>uuid + tags + neurons[].tags + frozen flags"] --> M["CreatureMeta<br/>tags + neuron_tags{uuid → tags} + frozen{neurons, synapses}"]
     S -.->|creature uuid dropped| X(["no creature uuid written<br/>(consumer re-derives it)"])
-    S --> C["CreatureExport<br/>(uuid + tags stripped)"]
+    S --> C["CreatureExport<br/>(uuid, tags + frozen stripped)"]
     C --> G["growth adds a neuron"]
     G -->|stamp origin| M
     C --> W["serialize_creature_with_meta"]

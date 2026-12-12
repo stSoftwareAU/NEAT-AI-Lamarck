@@ -1,15 +1,18 @@
-//! Creature JSON tags (`{ name, value }[]`) for check-in / GRQ compatibility.
+//! Creature JSON tags (`{ name, value }[]`) and `frozen` flags for check-in /
+//! GRQ compatibility.
 //!
-//! `neat_core::CreatureExport` does not round-trip `tags`, so Lamarck keeps
-//! them in [`CreatureMeta`] and re-attaches on write — preserving the original
-//! pedigree (name, version, …) while stamping a **run-level** Lamarck summary
-//! for GRQ check-in (`worker/Lamarck/run.sh` reads the tag as-is).
+//! `neat_core::CreatureExport` does not round-trip `tags` or `frozen`, so
+//! Lamarck keeps them in [`CreatureMeta`] and re-attaches on write — preserving
+//! the original pedigree (name, version, …) and the input's frozen neurons and
+//! synapses (issue #313) while stamping a **run-level** Lamarck summary for GRQ
+//! check-in (`worker/Lamarck/run.sh` reads the tag as-is).
 //!
 //! The creature-level `uuid` is **not** kept: it is a content hash over the
 //! neurons and synapses, so a restructured incumbent must be written without
 //! one and let the consumer re-derive it (issue #196).
 
 use crate::candidates::CandidateStrategy;
+use crate::neutral_prune::FrozenEdges;
 use crate::width::{assert_written_width, validate_creature_width, value_width};
 use neat_core::{CreatureExport, creature_to_json};
 use serde::{Deserialize, Serialize};
@@ -55,7 +58,8 @@ fn upsert_tag(tags: &mut Vec<CreatureTag>, name: &str, value: String) {
     }
 }
 
-/// Top-level fields stripped by `parse_creature_json` that we must keep.
+/// Fields stripped by `parse_creature_json` (creature and per-neuron `tags`,
+/// `frozen` flags) that we must keep.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreatureMeta {
     /// Ordered tags (upserts replace by name, preserving order of first insert).
@@ -67,6 +71,12 @@ pub struct CreatureMeta {
     /// every check-in write. Keyed by uuid rather than position because
     /// structural growth inserts and reorders neurons between writes.
     pub neuron_tags: BTreeMap<String, Vec<CreatureTag>>,
+    /// The input's frozen neurons and synapses (issue #313).
+    ///
+    /// The export types carry no `frozen`, so the input's flags are read once
+    /// and re-attached by identity (neuron uuid, synapse
+    /// `(fromUUID, toUUID, type)`) on every write.
+    pub frozen: FrozenEdges,
 }
 
 impl CreatureMeta {
@@ -93,7 +103,11 @@ impl CreatureMeta {
                 }
             }
         }
-        Self { tags, neuron_tags }
+        Self {
+            tags,
+            neuron_tags,
+            frozen: FrozenEdges::from_creature_json(text),
+        }
     }
 
     /// Insert or replace a tag by name.
@@ -284,8 +298,8 @@ fn strategy_emoji(strategy: CandidateStrategy) -> (&'static str, &'static str) {
     }
 }
 
-/// Creature JSON with `tags` / `neurons[].tags` re-attached, before it is
-/// printed.
+/// Creature JSON with `tags` / `neurons[].tags` and `frozen` flags re-attached,
+/// before it is printed.
 ///
 /// No creature-level `uuid` is written (issue #196). That uuid is a v5 hash
 /// over the neurons and synapses, and Lamarck's whole job is to restructure —
@@ -302,8 +316,9 @@ fn strategy_emoji(strategy: CandidateStrategy) -> (&'static str, &'static str) {
 /// refused when its `memetic` record names structure the creature no longer
 /// carries (issue #197).
 ///
-/// This is a tags pass, not a structural one: `uuid`, `tags` and `memetic` are
-/// carried through exactly as they arrived.
+/// This is a metadata pass, not a structural one: `tags` and the input's
+/// `frozen` flags are re-attached by identity (issue #313), and `memetic` is
+/// carried through exactly as it arrived. No structure is added or removed.
 fn creature_value_with_meta(
     creature: &CreatureExport,
     meta: &CreatureMeta,
@@ -316,6 +331,7 @@ fn creature_value_with_meta(
         value["tags"] = serde_json::to_value(&meta.tags).map_err(|e| e.to_string())?;
     }
     reattach_neuron_tags(&mut value, meta)?;
+    reattach_frozen_flags(&mut value, &meta.frozen);
     assert_written_width(creature, value_width(&value)?)?;
     Ok(value)
 }
@@ -347,6 +363,37 @@ fn reattach_neuron_tags(value: &mut Value, meta: &CreatureMeta) -> Result<(), St
         neuron["tags"] = serde_json::to_value(tags).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Re-attach `"frozen": true` to the neurons and synapses the input froze
+/// (issue #313).
+///
+/// Keyed by identity, never by position: a neuron by uuid, a synapse by
+/// `(fromUUID, toUUID, type)`. Structure the written creature no longer carries
+/// is not resurrected, and nothing else gains a `frozen` key.
+fn reattach_frozen_flags(value: &mut Value, frozen: &FrozenEdges) {
+    if frozen.is_empty() {
+        return;
+    }
+    let text_of = |v: &Value, key: &str| v.get(key).and_then(|s| s.as_str()).map(str::to_string);
+    if let Some(neurons) = value.get_mut("neurons").and_then(|v| v.as_array_mut()) {
+        for neuron in neurons.iter_mut() {
+            if text_of(neuron, "uuid").is_some_and(|u| frozen.is_frozen_neuron(&u)) {
+                neuron["frozen"] = Value::Bool(true);
+            }
+        }
+    }
+    if let Some(synapses) = value.get_mut("synapses").and_then(|v| v.as_array_mut()) {
+        for synapse in synapses.iter_mut() {
+            let (Some(from), Some(to)) = (text_of(synapse, "fromUUID"), text_of(synapse, "toUUID"))
+            else {
+                continue;
+            };
+            if frozen.is_frozen_synapse(&from, &to, &text_of(synapse, "type")) {
+                synapse["frozen"] = Value::Bool(true);
+            }
+        }
+    }
 }
 
 /// Pretty-print a creature with `uuid` / `tags` re-attached for check-in.
@@ -944,6 +991,144 @@ mod tests {
             out
         };
         assert_eq!(uuids(&value), uuids(&source));
+    }
+
+    /// Issue #313: neuron `h1` and synapse `input-1 -> o1` are frozen; `o1`,
+    /// `h1 -> o1`, `input-0 -> h1` and a second `input-1 -> o1` synapse of a
+    /// different `type` are not.
+    const FROZEN_FIXTURE: &str = r#"{
+      "input": 2,
+      "output": 1,
+      "forwardOnly": true,
+      "neurons": [
+        {"type":"hidden","uuid":"h1","bias":0.5,"squash":"TANH","frozen":true},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"h1","weight":1.0},
+        {"fromUUID":"h1","toUUID":"o1","weight":1.0},
+        {"fromUUID":"input-1","toUUID":"o1","weight":0.25,"frozen":true},
+        {"fromUUID":"input-1","toUUID":"o1","weight":0.5,"type":"positive"}
+      ]
+    }"#;
+
+    fn synapse_of<'a>(
+        value: &'a Value,
+        from: &str,
+        to: &str,
+        synapse_type: Option<&str>,
+    ) -> &'a Value {
+        value["synapses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| {
+                s["fromUUID"] == from && s["toUUID"] == to && s["type"].as_str() == synapse_type
+            })
+            .unwrap_or_else(|| panic!("no synapse {from} -> {to} ({synapse_type:?})"))
+    }
+
+    fn neuron_of<'a>(value: &'a Value, uuid: &str) -> &'a Value {
+        value["neurons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["uuid"] == uuid)
+            .unwrap_or_else(|| panic!("no neuron {uuid}"))
+    }
+
+    /// Issue #313: `frozen` flags are re-attached by identity, in both forms.
+    #[test]
+    fn serialize_reattaches_frozen_flags_by_identity() {
+        let creature = parse_creature_json(FROZEN_FIXTURE).unwrap();
+        let meta = CreatureMeta::from_creature_json(FROZEN_FIXTURE);
+        for text in [
+            serialize_creature_with_meta(&creature, &meta).unwrap(),
+            serialize_creature_with_meta_compact(&creature, &meta).unwrap(),
+        ] {
+            let value: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(neuron_of(&value, "h1")["frozen"], true);
+            assert!(neuron_of(&value, "o1").get("frozen").is_none());
+            assert_eq!(synapse_of(&value, "input-1", "o1", None)["frozen"], true);
+            assert!(
+                synapse_of(&value, "input-1", "o1", Some("positive"))
+                    .get("frozen")
+                    .is_none()
+            );
+            assert!(
+                synapse_of(&value, "input-0", "h1", None)
+                    .get("frozen")
+                    .is_none()
+            );
+            assert!(synapse_of(&value, "h1", "o1", None).get("frozen").is_none());
+            assert_eq!(parse_creature_json(&text).unwrap(), creature);
+        }
+    }
+
+    /// Issue #313: flags follow identity, not position — reordering keeps them
+    /// on the right neuron / synapse.
+    #[test]
+    fn frozen_flags_survive_reordering() {
+        let mut creature = parse_creature_json(FROZEN_FIXTURE).unwrap();
+        let meta = CreatureMeta::from_creature_json(FROZEN_FIXTURE);
+        creature.neurons.reverse();
+        creature.synapses.reverse();
+        let text = serialize_creature_with_meta(&creature, &meta).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(neuron_of(&value, "h1")["frozen"], true);
+        assert!(neuron_of(&value, "o1").get("frozen").is_none());
+        assert_eq!(synapse_of(&value, "input-1", "o1", None)["frozen"], true);
+        assert!(
+            synapse_of(&value, "input-1", "o1", Some("positive"))
+                .get("frozen")
+                .is_none()
+        );
+    }
+
+    /// Issue #313: structure gone from the written creature does not reappear,
+    /// and no survivor that was not frozen gains a `frozen` key.
+    #[test]
+    fn frozen_flags_do_not_resurrect_removed_structure() {
+        let mut creature = parse_creature_json(FROZEN_FIXTURE).unwrap();
+        let meta = CreatureMeta::from_creature_json(FROZEN_FIXTURE);
+        let before = creature.synapses.len();
+        creature
+            .synapses
+            .retain(|s| !(s.from_uuid == "input-1" && s.synapse_type.is_none()));
+        assert_eq!(creature.synapses.len(), before - 1);
+        let text = serialize_creature_with_meta(&creature, &meta).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        let synapses = value["synapses"].as_array().unwrap();
+        assert_eq!(synapses.len(), before - 1);
+        assert!(
+            synapses
+                .iter()
+                .all(|s| s["fromUUID"] != "input-1" || s["type"] == "positive")
+        );
+        assert!(synapses.iter().all(|s| s.get("frozen").is_none()));
+        assert_eq!(neuron_of(&value, "h1")["frozen"], true);
+        assert!(neuron_of(&value, "o1").get("frozen").is_none());
+    }
+
+    /// Issue #313: a creature with no frozen flags gains no `frozen` key.
+    #[test]
+    fn creatures_without_frozen_flags_gain_none() {
+        for src in [TINY_TAGGED, NEURON_TAGGED] {
+            let creature = parse_creature_json(src).unwrap();
+            let meta = CreatureMeta::from_creature_json(src);
+            let text = serialize_creature_with_meta(&creature, &meta).unwrap();
+            let value: Value = serde_json::from_str(&text).unwrap();
+            for key in ["neurons", "synapses"] {
+                assert!(
+                    value[key]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|n| n.get("frozen").is_none())
+                );
+            }
+            assert!(value.get("frozen").is_none());
+        }
     }
 
     #[test]
