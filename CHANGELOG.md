@@ -421,6 +421,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Frozen flags survive the check-in write (Issue #313).** neat-core's export
+  types carry no `frozen` field, so a `"frozen": true` on `neurons[]` or
+  `synapses[]` of the input creature was silently dropped from `best.json`,
+  `winners/winner-NNNN.json` and each batch's `baseline.json` after the first
+  accept. `CreatureMeta` now holds the input's frozen set, parsed once from the
+  source JSON the same way `--neutral-prune` does (neurons by `uuid`, synapses
+  by `(fromUUID, toUUID, type)`, only a boolean `true` counts), and every write
+  re-attaches `"frozen": true` by identity, never by position, to each neuron
+  and synapse still present. Structure the creature no longer carries is not
+  re-created, and nothing the source did not mark frozen gains a `frozen` key.
+  Without this, a later neat-core compaction or `--neutral-prune` run would
+  treat the formerly frozen structure as eligible.
 - **Follow-up probes and mirror axes identify a synapse by source, target and
   role (Issue #285).** An `IF` neuron fed twice by one source is now probed on
   the synapse that actually moved, and retiring one role's axis no longer
