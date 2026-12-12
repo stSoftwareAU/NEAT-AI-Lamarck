@@ -1,6 +1,6 @@
 ## Summary
 
-Every creature Lamarck sends to the scorer now goes through one canonical finalisation step first, so no candidate is emitted carrying a redundant exact-zero synapse. The new owner, `Finaliser` in `lamarck/src/finalise.rs`, calls only neat-core's released contract: `prune_zero_weight_synapses`, which applies the exact, role-aware rule (#893, #908), then `cleanup_creature`, which does the recursive orphan cleanup (#894). It runs once per completed candidate, before the fingerprint, failed-cache key, batch file, score and promotion. It is wired into:
+Every creature Lamarck sends to the scorer now goes through one canonical finalisation step first, so no candidate is emitted carrying a redundant exact-zero synapse that it introduced itself. Zero edges inherited unchanged from the incumbent are left alone by design: they do not trigger compaction on their own (`incumbent_zero_edges_alone_do_not_trigger_compaction`), and compacting the incumbent is out of scope here (see #297). The new owner, `Finaliser` in `lamarck/src/finalise.rs`, calls only neat-core's released contract: `prune_zero_weight_synapses`, which applies the exact, role-aware rule (#893, #908), then `cleanup_creature`, which does the recursive orphan cleanup (#894). It runs once per completed candidate, before the fingerprint, failed-cache key, batch file, score and promotion. It is wired into:
 
 - the main batch;
 - the failed-cache backfill;
@@ -13,12 +13,12 @@ Closes #301.
 
 ### Intent and Rationale
 
-- `apply_graft` copies graft weights, combos sum deltas, and training writes weight updates, so a zero weight could reach the scorer from any of them as a dead edge. A zero can come from an input weight, from accumulated cancellation, or from a dead hidden branch. One owner, called at every producer's final step, closes all of these paths with one rule.
+- `apply_graft` copies graft weights, combos sum deltas, and training writes weight updates, so a zero weight could reach the scorer from any of them as a dead edge. A zero can come from an input weight, from accumulated cancellation, or from a dead hidden branch. One owner, called at every producer's final step, closes all of these paths with one rule. The rule targets zero edges a candidate introduces; zero edges the incumbent already carried are not this issue's producers.
 - Neat-core owns the rewrite (issue: "No local epsilon or competing graph rewrite"). Lamarck adds no threshold and no graph surgery of its own.
 
 ### Essential Design Decisions
 
-- **Fast path.** A candidate that adds no new exact-zero edge (`weight == 0.0`, so `-0.0` counts too), compared with the incumbent's own zero edges, never calls core. A batch of ordinary candidates costs one O(edges) scan each (`clean_batch_never_reaches_core`).
+- **Fast path.** A candidate that adds no new exact-zero edge (`weight == 0.0`, so `-0.0` counts too), compared with the incumbent's own zero edges, never calls core and is emitted unchanged, including any zero edges it inherited unchanged from the incumbent. When core is called, its rewrite prunes every redundant zero edge in the candidate, inherited ones included. A batch of ordinary candidates costs one O(edges) scan each (`clean_batch_never_reaches_core`).
 - **Outcomes.**
   - `Kept`: emitted as built. This includes zero edges core keeps on purpose: edges into MIN/MAX/MEAN, the last edge of an IF role, an output's last inbound edge, and back-edge reads.
   - `Compacted`: core's rewrite.

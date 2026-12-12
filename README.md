@@ -496,7 +496,7 @@ grafts are retired. New structural accepts are recorded back into the store —
 for a combo accept, each structural member is recorded at its **solo** weights,
 never the dampened merge, so replay cannot double-dampen.
 
-Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none carries a redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`.
+Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
 ### Creature validation gate
 
