@@ -2,15 +2,17 @@
 //! backprop into an export-indexed [`LearningSignal`].
 //!
 //! The reverse-topological loop itself lives in neat-core
-//! ([`neat_core::propagate_topological_loop`]); this module is the Lamarck
-//! creature/training-data bridge (issue #2).
+//! ([`neat_core::propagate_topological_loop_with_roles`]), which also trains the
+//! aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM` / `MEAN`) through the links
+//! that carried each record's activation (neat-core #929). This module is the
+//! Lamarck creature/training-data bridge (issue #2).
 
 use crate::backprop::{BackpropConfig, LearningSignal};
 use neat_core::{
     CompiledNetwork, CreatureExport, NEURON_TYPE_CONSTANT, NEURON_TYPE_HIDDEN, NEURON_TYPE_INPUT,
     NEURON_TYPE_OUTPUT, NeuronInput, PropagateInput, SquashType, SynapseInput, SynapseType,
     TrainingDataConfig, apply_get_range, parse_squash_name, parse_synapse_type,
-    propagate_topological_loop,
+    propagate_topological_loop_with_roles,
 };
 use rand::{Rng, RngExt};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -39,55 +41,16 @@ pub struct PropagateLayout {
     pub reverse_topo_order: Vec<u32>,
     /// UUID → propagate neuron index.
     pub uuid_to_prop: HashMap<String, usize>,
-    /// Aggregate (MINIMUM / MAXIMUM / IF) neurons, linearised per record.
-    pub aggregates: Vec<AggregateNeuron>,
-}
-
-/// Aggregate squash whose activation selects a subset of its inward links.
-///
-/// neat-core's reverse-topological loop hands these back as
-/// [`neat_core::PropagateOutcome::Special`] and stops — the TypeScript trainer
-/// runs a per-squash custom `propagate` instead. Lamarck's equivalent is to
-/// present the neuron to the generic loop as an `IDENTITY` sum over exactly the
-/// links that produced this record's activation (issue #83).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AggregateKind {
-    /// Activation is the smallest inward `weight × activation` (+ bias).
-    Minimum,
-    /// Activation is the largest inward `weight × activation` (+ bias).
-    Maximum,
-    /// Activation is the positive or negative branch sum (+ bias), gated by the
-    /// sign of the condition links.
-    If,
-}
-
-/// One aggregate neuron and its inward links, grouped by synapse role.
-#[derive(Debug, Clone)]
-pub struct AggregateNeuron {
-    /// Propagate neuron index.
-    pub prop_index: usize,
-    /// Which aggregate rule selects the carrying links.
-    pub kind: AggregateKind,
-    /// Non-self-loop inward links as `(export synapse index, role)`.
-    pub links: Vec<(u32, SynapseType)>,
-}
-
-/// Map a squash name onto its aggregate rule, if any.
-fn aggregate_kind_for(squash: SquashType) -> Option<AggregateKind> {
-    match squash {
-        SquashType::Minimum => Some(AggregateKind::Minimum),
-        SquashType::Maximum => Some(AggregateKind::Maximum),
-        SquashType::If => Some(AggregateKind::If),
-        _ => None,
-    }
+    /// One role per export synapse, in export order: neat-core selects each
+    /// aggregate's carrying links from these per record.
+    pub synapse_roles: Vec<SynapseType>,
 }
 
 /// Static per-neuron fields (activation filled per record).
 #[derive(Debug, Clone)]
 pub struct NeuronTemplate {
-    /// Squash discriminant **as presented to the propagate loop**: aggregate
-    /// squashes (MINIMUM / MAXIMUM / IF) are presented as `IDENTITY` because
-    /// their carrying links are selected per record (see [`AggregateNeuron`]).
+    /// The creature's own squash discriminant. neat-core presents an aggregate
+    /// squash as `IDENTITY` over its carrying links itself.
     pub squash_type: u8,
     /// Neuron category code.
     pub neuron_type: u8,
@@ -146,9 +109,7 @@ impl PropagateLayout {
                 range_high: hi,
             });
         }
-        let mut aggregate_kinds: Vec<Option<AggregateKind>> =
-            vec![None; input_count + creature.neurons.len()];
-        for (i, n) in creature.neurons.iter().enumerate() {
+        for n in &creature.neurons {
             let squash = match n.squash.as_deref() {
                 None => SquashType::Identity,
                 Some(name) => parse_squash_name(name).map_err(|e| e.to_string())?,
@@ -159,17 +120,8 @@ impl PropagateLayout {
                 "constant" => NEURON_TYPE_CONSTANT,
                 _ => NEURON_TYPE_HIDDEN,
             };
-            // Aggregates are linearised onto their carrying links per record,
-            // so the loop sees a plain sum over that selection.
-            let kind = aggregate_kind_for(squash);
-            aggregate_kinds[input_count + i] = kind;
-            let presented = if kind.is_some() {
-                SquashType::Identity as u8
-            } else {
-                squash as u8
-            };
             neuron_templates.push(NeuronTemplate {
-                squash_type: presented,
+                squash_type: squash as u8,
                 neuron_type,
                 bias: n.bias,
                 range_low: lo,
@@ -214,26 +166,6 @@ impl PropagateLayout {
             .map(|i| i as u32)
             .collect();
 
-        let mut aggregates = Vec::new();
-        for (prop_index, kind) in aggregate_kinds.iter().enumerate() {
-            let Some(kind) = *kind else {
-                continue;
-            };
-            let links: Vec<(u32, SynapseType)> = inward_lists[prop_index]
-                .iter()
-                .filter(|&&syn_idx| {
-                    let syn = &synapse_templates[syn_idx as usize];
-                    syn.from != syn.to
-                })
-                .map(|&syn_idx| (syn_idx, synapse_roles[syn_idx as usize]))
-                .collect();
-            aggregates.push(AggregateNeuron {
-                prop_index,
-                kind,
-                links,
-            });
-        }
-
         Ok(Self {
             neuron_count,
             input_count,
@@ -245,89 +177,8 @@ impl PropagateLayout {
             inward_synapse_indices,
             reverse_topo_order,
             uuid_to_prop,
-            aggregates,
+            synapse_roles,
         })
-    }
-
-    /// Rewrite the inward adjacency so every aggregate neuron exposes only the
-    /// links that carried this record's activation (issue #83).
-    ///
-    /// `counts` / `indices` are working copies of [`Self::inward_counts`] /
-    /// [`Self::inward_synapse_indices`]; only aggregate slices are touched, and
-    /// each is rewritten in full from the pristine layout every record, so the
-    /// buffers can be reused across records.
-    ///
-    /// - `MINIMUM` / `MAXIMUM` keep the single winning link (winner-take-all,
-    ///   matching the TypeScript `propagate`).
-    /// - `IF` keeps the taken branch: positive/standard links when the
-    ///   condition links sum above zero, negative links otherwise. Condition
-    ///   links gate the branch and never carry its error.
-    ///
-    /// An aggregate with no eligible link is presented with an empty inward
-    /// list — bias still accumulates, nothing propagates upstream.
-    pub fn linearise_aggregates(
-        &self,
-        activations: &[f32],
-        counts: &mut [u32],
-        indices: &mut [u32],
-    ) {
-        for aggregate in &self.aggregates {
-            let start = self.inward_starts[aggregate.prop_index] as usize;
-            let mut written = 0usize;
-            match aggregate.kind {
-                AggregateKind::Minimum | AggregateKind::Maximum => {
-                    let mut best: Option<(u32, f64)> = None;
-                    for &(syn_idx, _) in &aggregate.links {
-                        let value = self.link_value(syn_idx, activations);
-                        let better = match (best, aggregate.kind) {
-                            (None, _) => true,
-                            (Some((_, b)), AggregateKind::Minimum) => value < b,
-                            (Some((_, b)), _) => value > b,
-                        };
-                        if better {
-                            best = Some((syn_idx, value));
-                        }
-                    }
-                    if let Some((syn_idx, _)) = best {
-                        indices[start] = syn_idx;
-                        written = 1;
-                    }
-                }
-                AggregateKind::If => {
-                    let condition: f64 = aggregate
-                        .links
-                        .iter()
-                        .filter(|(_, role)| matches!(role, SynapseType::Condition))
-                        .map(|&(syn_idx, _)| self.link_value(syn_idx, activations))
-                        .sum();
-                    let take_positive = condition > 0.0;
-                    for &(syn_idx, role) in &aggregate.links {
-                        let carries = match role {
-                            SynapseType::Condition => false,
-                            SynapseType::Negative => !take_positive,
-                            SynapseType::Positive | SynapseType::Standard => take_positive,
-                        };
-                        if carries {
-                            indices[start + written] = syn_idx;
-                            written += 1;
-                        }
-                    }
-                }
-            }
-            counts[aggregate.prop_index] = written as u32;
-        }
-    }
-
-    /// `weight × source activation` for one export synapse.
-    fn link_value(&self, syn_idx: u32, activations: &[f32]) -> f64 {
-        let syn = &self.synapse_templates[syn_idx as usize];
-        let from = f64::from(
-            activations
-                .get(syn.from as usize)
-                .copied()
-                .unwrap_or_default(),
-        );
-        syn.weight * from
     }
 }
 
@@ -482,8 +333,6 @@ impl LearningPlan {
     /// Fresh accumulator for one record chunk, borrowing these caches.
     pub(crate) fn scan(&self) -> LearningScan<'_> {
         LearningScan {
-            inward_counts: self.layout.inward_counts.clone(),
-            inward_indices: self.layout.inward_synapse_indices.clone(),
             learning: LearningSignal::new(self.neuron_count, self.synapse_count),
             plan: self,
         }
@@ -500,34 +349,28 @@ impl LearningPlan {
 pub(crate) struct LearningScan<'a> {
     plan: &'a LearningPlan,
     learning: LearningSignal,
-    /// Working inward adjacency — aggregate slices are rewritten per record.
-    inward_counts: Vec<u32>,
-    inward_indices: Vec<u32>,
 }
 
 impl LearningScan<'_> {
     /// Fold one record whose activation already sits in `network`.
     ///
-    /// The caller must have run `activate_and_trace` for this record.
+    /// The caller must have run `activate_and_trace` for this record. A record
+    /// whose backprop meets a fault (a non-finite value, say) is refused with
+    /// neat-core's reason, naming the neuron, rather than skipped.
     #[inline(always)]
-    pub(crate) fn observe(&mut self, network: &CompiledNetwork, expected: &[f32]) {
+    pub(crate) fn observe(
+        &mut self,
+        network: &CompiledNetwork,
+        expected: &[f32],
+    ) -> Result<(), String> {
         // Destructured so the hot per-neuron loop reads plain locals rather
         // than fields behind `&mut self` (measurably faster on wide creatures).
-        let Self {
-            plan,
-            learning,
-            inward_counts,
-            inward_indices,
-        } = self;
+        let Self { plan, learning } = self;
         let layout = &plan.layout;
         let sparse = &plan.sparse;
         let synapses = &plan.synapses;
         let plank_constant = &plan.plank_constant;
         let normalise_gradients = &plan.normalise_gradients;
-
-        if !layout.aggregates.is_empty() {
-            layout.linearise_aggregates(network.activations(), inward_counts, inward_indices);
-        }
 
         let neurons = build_neuron_inputs(layout, sparse, network);
 
@@ -535,8 +378,8 @@ impl LearningScan<'_> {
             neurons: &neurons,
             synapses,
             inward_starts: &layout.inward_starts,
-            inward_counts,
-            inward_synapse_indices: inward_indices,
+            inward_counts: &layout.inward_counts,
+            inward_synapse_indices: &layout.inward_synapse_indices,
             reverse_topo_order: &layout.reverse_topo_order,
             expected,
             input_count: layout.input_count as u32,
@@ -545,8 +388,10 @@ impl LearningScan<'_> {
             normalise_gradients: *normalise_gradients,
         };
 
-        let output = propagate_topological_loop(&input);
+        let (output, _) = propagate_topological_loop_with_roles(&input, &layout.synapse_roles)
+            .map_err(|e| format!("backprop refused a training record: {e}"))?;
         learning.accumulate_propagate_output(&output, layout.input_count);
+        Ok(())
     }
 
     /// Consume the accumulator and hand back the learning signal.
@@ -589,7 +434,7 @@ pub fn accumulate_creature_learning(
         }
         let _traced = network.activate_and_trace(&record.inputs, creature.output);
         count += 1;
-        scan.observe(network, &record.outputs);
+        scan.observe(network, &record.outputs)?;
     }
 
     Ok(scan.finish())
@@ -708,6 +553,87 @@ mod tests {
         learning.weights[idx].count
     }
 
+    /// `IF` / `MINIMUM` / `MAXIMUM` around standard neurons, two inputs,
+    /// records that flip the `IF` branch and the `MINIMUM` / `MAXIMUM` winners.
+    const MIXED_AGGREGATES: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 2,
+      "output": 1,
+      "neurons": [
+        {"type":"hidden","uuid":"c","bias":0.05,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"p","bias":-0.1,"squash":"TANH"},
+        {"type":"hidden","uuid":"n","bias":0.2,"squash":"IDENTITY"},
+        {"type":"hidden","uuid":"iff","bias":0.0,"squash":"IF"},
+        {"type":"hidden","uuid":"mn","bias":0.15,"squash":"MINIMUM"},
+        {"type":"hidden","uuid":"mx","bias":-0.05,"squash":"MAXIMUM"},
+        {"type":"hidden","uuid":"me","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o1","bias":0.1,"squash":"TANH"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"c","weight":1.0},
+        {"fromUUID":"input-1","toUUID":"p","weight":0.7},
+        {"fromUUID":"input-0","toUUID":"p","weight":0.2},
+        {"fromUUID":"input-1","toUUID":"n","weight":-1.3},
+        {"fromUUID":"c","toUUID":"iff","weight":1.1,"type":"condition"},
+        {"fromUUID":"p","toUUID":"iff","weight":0.8,"type":"positive"},
+        {"fromUUID":"n","toUUID":"iff","weight":0.6,"type":"negative"},
+        {"fromUUID":"input-1","toUUID":"iff","weight":0.35},
+        {"fromUUID":"p","toUUID":"mn","weight":1.2},
+        {"fromUUID":"n","toUUID":"mn","weight":0.9},
+        {"fromUUID":"input-0","toUUID":"mn","weight":0.5},
+        {"fromUUID":"p","toUUID":"mx","weight":-0.7},
+        {"fromUUID":"n","toUUID":"mx","weight":0.45},
+        {"fromUUID":"c","toUUID":"mx","weight":0.25},
+        {"fromUUID":"iff","toUUID":"me","weight":0.6},
+        {"fromUUID":"mn","toUUID":"me","weight":-0.8},
+        {"fromUUID":"me","toUUID":"o1","weight":0.9},
+        {"fromUUID":"mx","toUUID":"o1","weight":-0.4},
+        {"fromUUID":"c","toUUID":"o1","weight":0.3}
+      ]
+    }"#;
+
+    /// The learning signal `MIXED_AGGREGATES` accumulated over its six records
+    /// with the pre-#929 trainer (`IF` / `MINIMUM` / `MAXIMUM` linearised in
+    /// this crate before the loop), printed with `{:?}`. Moving the selection into neat-core
+    /// must not change a single bit of it.
+    const MIXED_AGGREGATES_SIGNAL: &str = "LearningSignal { biases: [BiasSignal { count: 6.0, total_adjusted_bias: -48.846315428614616, no_change: false }, BiasSignal { count: 5.0, total_adjusted_bias: -0.6352668926119804, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 11.603973925113678, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -11.074091508984566, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 11.919941678643227, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 0.919307429343462, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -15.46040853485465, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -1.5457128919661045, no_change: false }], weights: [WeightSignal { count: 6.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.8000000268220901, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -44.923723101615906, total_negative_adjusted_value: -2.622591719031334 }, WeightSignal { count: 5.0, total_positive_activation: 2.5, total_negative_activation: 1.199999988079071, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -1.131298005580902, total_negative_adjusted_value: -0.84486024081707 }, WeightSignal { count: 5.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.600000023841858, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -4.489792913198471, total_negative_adjusted_value: -0.3434373289346695 }, WeightSignal { count: 6.0, total_positive_activation: 3.600000023841858, total_negative_activation: 1.199999988079071, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: 7.957085192203522, total_negative_adjusted_value: -0.6731109321117401 }, WeightSignal { count: 0.0, total_positive_activation: 0.0, total_negative_activation: 0.0, count_positive: 0.0, count_negative: 0.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 1.2959522306919098, total_negative_activation: 0.5716699957847595, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: -1.8493642807006836, total_negative_adjusted_value: -0.4568251967430115 }, WeightSignal { count: 3.0, total_positive_activation: 0.5900000333786011, total_negative_activation: 1.6799998879432678, count_positive: 1.0, count_negative: 2.0, total_positive_adjusted_value: 0.28459590673446655, total_negative_adjusted_value: -0.7401097416877747 }, WeightSignal { count: 3.0, total_positive_activation: 2.0, total_negative_activation: 0.8999999761581421, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: -7.688227832317352, total_negative_adjusted_value: -0.31373393535614014 }, WeightSignal { count: 2.0, total_positive_activation: 0.0, total_negative_activation: 0.9769912958145142, count_positive: 0.0, count_negative: 2.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -1.1260296702384949 }, WeightSignal { count: 3.0, total_positive_activation: 0.0, total_negative_activation: 3.4299997687339783, count_positive: 0.0, count_negative: 3.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 7.8845409750938416 }, WeightSignal { count: 1.0, total_positive_activation: 0.0, total_negative_activation: 1.0, count_positive: 0.0, count_negative: 1.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -0.4979584813117981 }, WeightSignal { count: 2.0, total_positive_activation: 0.049958374351263046, total_negative_activation: 0.40532130002975464, count_positive: 1.0, count_negative: 1.0, total_positive_adjusted_value: -0.03193144127726555, total_negative_adjusted_value: 0.3257347345352173 }, WeightSignal { count: 1.0, total_positive_activation: 1.3700000047683716, total_negative_activation: 0.0, count_positive: 1.0, count_negative: 0.0, total_positive_adjusted_value: -0.33634674549102783, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 3.0999999046325684, total_negative_activation: 0.15000000596046448, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 2.9737926721572876, total_negative_adjusted_value: -0.10918775945901871 }, WeightSignal { count: 6.0, total_positive_activation: 2.0907617807388306, total_negative_activation: 1.7803359925746918, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -5.551798775792122, total_negative_adjusted_value: -0.9064013659954071 }, WeightSignal { count: 6.0, total_positive_activation: 0.0, total_negative_activation: 3.8593893349170685, count_positive: 0.0, count_negative: 6.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -5.728441819548607 }, WeightSignal { count: 6.0, total_positive_activation: 3.3083653301000595, total_negative_activation: 0.034598350524902344, count_positive: 5.0, count_negative: 1.0, total_positive_adjusted_value: -10.938260540366173, total_negative_adjusted_value: -0.029716860502958298 }, WeightSignal { count: 6.0, total_positive_activation: 1.4752248227596283, total_negative_activation: 0.17247086763381958, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -1.1052721962332726, total_negative_adjusted_value: 0.09644768387079239 }, WeightSignal { count: 6.0, total_positive_activation: 3.549999922513962, total_negative_activation: 1.6500000059604645, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -16.070669442415237, total_negative_adjusted_value: -0.6557522118091583 }] }";
+
+    #[test]
+    fn aggregates_train_exactly_as_they_did_when_linearised_in_this_crate() {
+        let dir = tempdir().unwrap();
+        let records: [([f32; 2], f32); 6] = [
+            ([1.0, 0.5], 0.3),
+            ([-1.0, 0.5], -0.2),
+            ([0.4, -0.9], 0.6),
+            ([-0.6, -0.3], 0.1),
+            ([2.0, 1.5], -0.5),
+            ([-0.2, 1.1], 0.8),
+        ];
+        let mut f = std::fs::File::create(dir.path().join("0.bin")).unwrap();
+        for (inputs, output) in records {
+            for x in inputs {
+                f.write_all(&x.to_le_bytes()).unwrap();
+            }
+            f.write_all(&output.to_le_bytes()).unwrap();
+        }
+        drop(f);
+        let creature = parse_creature_json(MIXED_AGGREGATES).unwrap();
+        let mut network = compile_creature(&creature).unwrap();
+        let mut rng = StdRng::seed_from_u64(11);
+        let learning = accumulate_creature_learning(
+            &creature,
+            &mut network,
+            dir.path(),
+            &BackpropConfig::default(),
+            Some(6),
+            &mut rng,
+        )
+        .unwrap();
+        let printed = format!("{learning:?}");
+        assert_eq!(printed, MIXED_AGGREGATES_SIGNAL);
+    }
+
     #[test]
     fn minimum_output_propagates_blame_to_the_winning_branch() {
         // o1 = min(h1=1, h2=2) = 1; target 2 ⇒ error 1 routed through h1.
@@ -758,6 +684,73 @@ mod tests {
             0.0,
             "condition links gate the branch, they do not carry its error"
         );
+    }
+
+    #[test]
+    fn if_output_propagates_blame_to_the_negative_branch_when_the_condition_is_not_positive() {
+        // input -1 ⇒ cond = -1, so the negative branch (neg = -3) is taken;
+        // target 0 ⇒ error 3.
+        let (creature, learning) = learn_one(IF_OUTPUT, -1.0, 0.0);
+        assert!(bias_count(&creature, &learning, "o1") > 0.0);
+        assert!(
+            bias_count(&creature, &learning, "neg") > 0.0,
+            "the taken negative branch must receive propagated blame"
+        );
+        assert_eq!(bias_count(&creature, &learning, "pos"), 0.0);
+        assert_eq!(bias_count(&creature, &learning, "cond"), 0.0);
+        assert!(weight_count(&creature, &learning, "neg") > 0.0);
+        assert_eq!(weight_count(&creature, &learning, "pos"), 0.0);
+    }
+
+    #[test]
+    fn an_aggregate_fed_by_an_aggregate_routes_blame_down_the_winning_path() {
+        // h1 = 1 and h2 = 2 feed both a MINIMUM (m = 1) and a MAXIMUM (x = 2);
+        // o1 = max(m, x) = 2 picks the MAXIMUM, which picks h2. Only that path
+        // may train.
+        const NESTED: &str = r#"{
+          "semanticVersion": "4.0.0",
+          "forwardOnly": true,
+          "input": 1,
+          "output": 1,
+          "neurons": [
+            {"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY"},
+            {"type":"hidden","uuid":"h2","bias":0.0,"squash":"IDENTITY"},
+            {"type":"hidden","uuid":"m","bias":0.0,"squash":"MINIMUM"},
+            {"type":"hidden","uuid":"x","bias":0.0,"squash":"MAXIMUM"},
+            {"type":"output","uuid":"o1","bias":0.0,"squash":"MAXIMUM"}
+          ],
+          "synapses": [
+            {"fromUUID":"input-0","toUUID":"h1","weight":1.0},
+            {"fromUUID":"input-0","toUUID":"h2","weight":2.0},
+            {"fromUUID":"h1","toUUID":"m","weight":1.0},
+            {"fromUUID":"h2","toUUID":"m","weight":1.0},
+            {"fromUUID":"h1","toUUID":"x","weight":1.0},
+            {"fromUUID":"h2","toUUID":"x","weight":1.0},
+            {"fromUUID":"m","toUUID":"o1","weight":1.0},
+            {"fromUUID":"x","toUUID":"o1","weight":1.0}
+          ]
+        }"#;
+        let (creature, learning) = learn_one(NESTED, 1.0, 3.0);
+        assert!(bias_count(&creature, &learning, "o1") > 0.0);
+        assert!(bias_count(&creature, &learning, "x") > 0.0);
+        assert!(bias_count(&creature, &learning, "h2") > 0.0);
+        assert_eq!(bias_count(&creature, &learning, "m"), 0.0);
+        assert_eq!(bias_count(&creature, &learning, "h1"), 0.0);
+    }
+
+    #[test]
+    fn mean_output_propagates_blame_to_every_branch() {
+        // o1 = mean(h1=1, h2=2) = 1.5; target 3 ⇒ both branches carry blame.
+        let (creature, learning) =
+            learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "MEAN"), 1.0, 3.0);
+        assert!(
+            bias_count(&creature, &learning, "o1") > 0.0,
+            "MEAN output must accumulate a bias signal"
+        );
+        assert!(bias_count(&creature, &learning, "h1") > 0.0);
+        assert!(bias_count(&creature, &learning, "h2") > 0.0);
+        assert!(weight_count(&creature, &learning, "h1") > 0.0);
+        assert!(weight_count(&creature, &learning, "h2") > 0.0);
     }
 
     #[test]

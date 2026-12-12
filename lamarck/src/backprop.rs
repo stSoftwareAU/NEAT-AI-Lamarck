@@ -2,7 +2,7 @@
 //! application helpers.
 //!
 //! The heavy reverse-topological loop lives in `neat-core`
-//! ([`neat_core::propagate_topological_loop`]). This module ports the
+//! ([`neat_core::propagate_topological_loop_with_roles`]). This module ports the
 //! TypeScript `BackPropagation` configuration / learning-rate semantics and
 //! exposes analyse-without-apply accumulation helpers that finalise bias and
 //! weight proposals via [`neat_core::calculate_bias`] /

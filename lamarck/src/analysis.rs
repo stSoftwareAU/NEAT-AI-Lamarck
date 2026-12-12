@@ -218,7 +218,7 @@ pub fn scan_pre_focus(
                 // passes read one activation.
                 let traced = net.activate_and_trace(&record.inputs, creature.output);
                 count += 1;
-                learning_scan.observe(net, &record.outputs);
+                learning_scan.observe(net, &record.outputs)?;
                 if want_errors {
                     error_scan.observe(
                         &traced[..creature.output.min(traced.len())],

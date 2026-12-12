@@ -1,7 +1,7 @@
 //! Analyse-without-apply learning-signal accumulation for a focus neuron.
 //!
 //! Issue #2: accumulation goes through neat-core
-//! [`propagate_topological_loop`](neat_core::propagate_topological_loop) via
+//! [`propagate_topological_loop_with_roles`](neat_core::propagate_topological_loop_with_roles) via
 //! [`crate::propagate_layout`]. The focus UUID only affects which signals
 //! candidates consume; hidden neurons receive real propagated blame.
 

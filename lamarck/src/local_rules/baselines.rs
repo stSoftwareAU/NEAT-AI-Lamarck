@@ -45,7 +45,7 @@ pub fn sparse_backprop(
         let mut scan = plan.scan();
         for record in records {
             network.activate_and_trace(&record.inputs, creature.output);
-            scan.observe(&network, &record.expected);
+            scan.observe(&network, &record.expected)?;
         }
         let signal = scan.finish();
         let rate = calculate_learning_rate(&config, u64::from(step), None);

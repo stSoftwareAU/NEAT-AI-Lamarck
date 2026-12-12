@@ -275,6 +275,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Backprop calls neat-core's `propagate_topological_loop_with_roles`
+  (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
+  neurons through the links that carried each record. Lamarck no longer
+  linearises aggregates itself: `PropagateLayout` keeps each neuron's own
+  squash and gains `synapse_roles`. For `IF` / `MINIMUM` / `MAXIMUM` the
+  learning signal is bit-for-bit what it was
+  (`aggregates_train_exactly_as_they_did_when_linearised_in_this_crate`).
+  `MEAN` now passes blame to every inward link, as NEAT-AI-Backpropagation
+  does; before, the loop stopped at a `MEAN` neuron and nothing upstream of
+  it trained. The loop is neat-core's fail-loud one, so a record whose
+  backprop meets a fault, such as a non-finite value, now fails the scan
+  naming the neuron instead of quietly contributing nothing (neat-core #930).
+  The neat-core pin moves from `v0.31.13` to `v0.37.2`, the first release
+  with that loop.
+
 - Reclaim owned Rust build output after install, quality and scripted build runs,
   while retaining shared targets and installed executables.
 
@@ -374,6 +389,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pins the uuid contract across the trait move.
 
 ### Removed
+
+- `AggregateKind`, `AggregateNeuron`, `PropagateLayout::aggregates` and
+  `PropagateLayout::linearise_aggregates`; neat-core owns aggregate selection.
 
 - **The sibling `NEAT-AI-core` checkout and the breaking-bump baseline
   (Issue #235).** The `.github/actions/setup-neat-core` composite is retired
