@@ -236,13 +236,20 @@ fn refine_inner(
         let plan = LearningPlan::new(&creature, &config, &mut plan_rng)?;
         let mut network = compile(&creature)?;
         let mut scan = plan.scan();
+        let mut read = 0u64;
         for (i, record) in corpus.train.iter().enumerate() {
             if !sel.keep[i] {
                 continue;
             }
+            read += 1;
             let out = network.activate_and_trace(&record.inputs, creature.output);
             tracker.observe(i, squared_error(&out, &record.outputs));
-            scan.observe(&network, &record.outputs);
+            if let Err(refused) = scan.observe(&network, &record.outputs) {
+                // A refused record ends the run; the records this epoch
+                // already read were still spent.
+                spent.record_passes += read;
+                return Err(refused);
+            }
         }
         let signal = scan.finish();
         let lr = calculate_learning_rate(&config, u64::from(epoch), None);
@@ -362,7 +369,8 @@ pub struct FailureRow {
     pub phase: String,
     /// Error text.
     pub error: String,
-    /// Record passes spent before the failure; a diverged run spends them all.
+    /// Record passes spent before the failure: a run that diverged at the
+    /// audit spends them all, one whose backprop refused a record stops there.
     pub record_passes: u64,
     /// Measurement passes spent before the failure.
     pub audit_passes: u64,
@@ -1347,10 +1355,11 @@ mod tests {
     }
 
     fn nan_training_source(m: &Manifest) -> CorpusSource {
-        // A NaN training target makes every run diverge, but only in the
-        // audit after all epochs ran. (A NaN or infinite training input does
-        // not: the network sanitises inputs, so the error stays finite. The
-        // strata edges skip a NaN target, so they are unaffected.)
+        // A NaN training target makes backprop refuse that record, so every
+        // run stops on the first record it reads (neat-core #930). (A NaN or
+        // infinite training input does not: the network sanitises inputs, so
+        // the error stays finite. The strata edges skip a NaN target, so they
+        // are unaffected.)
         let mut corpus = synthetic_corpus(1, m.train_records, m.validation_records);
         corpus.train[0].outputs[0] = f32::NAN;
         CorpusSource::Files {
@@ -1358,6 +1367,10 @@ mod tests {
             parent: synthetic_parent(m.parent_seed),
         }
     }
+
+    /// Record passes a run spends before backprop refuses the NaN target at
+    /// `train[0]`: that one record.
+    const REFUSED_PASSES: u64 = 1;
 
     fn full_passes(m: &Manifest) -> u64 {
         u64::from(m.epochs) * m.train_records as u64
@@ -1369,30 +1382,32 @@ mod tests {
         m.validate().unwrap();
         let source = nan_training_source(&m);
 
-        // Through the public entry point: every rate diverges.
+        // Through the public entry point: every rate is refused on its first
+        // record, which carries the NaN target.
         let aborted = run_manifest(&m, &source).unwrap_err();
         assert!(
             aborted.error.contains("no learning rate completed"),
             "{aborted}"
         );
-        assert!(aborted.error.contains("diverged"), "{aborted}");
-        assert!(aborted.error.contains("training"), "{aborted}");
+        assert!(aborted.error.contains("backprop refused"), "{aborted}");
+        assert!(aborted.error.contains("non-finite target"), "{aborted}");
         let rates = m.learning_rate_grid.len() as u64 * m.calibration_seeds.len() as u64;
         assert_eq!(aborted.rows.len() as u64, rates);
         let fails = failed(&aborted.rows);
         assert_eq!(fails.len() as u64, rates);
         for f in &fails {
-            assert!(f.error.contains("diverged"), "{}", f.error);
-            assert!(f.error.contains("training"), "{}", f.error);
-            assert_eq!(f.record_passes, full_passes(&m));
+            assert!(f.error.contains("backprop refused"), "{}", f.error);
+            assert!(f.error.contains("training record"), "{}", f.error);
+            // The one record read before the refusal is still spent.
+            assert_eq!(f.record_passes, REFUSED_PASSES);
             assert_eq!(f.schedule_ops, 0);
-            // Initial and final training audits; no held-out read in preparation.
-            assert_eq!(f.audit_passes, 2 * m.train_records as u64);
+            // The initial training audit only; the run never reached the final one.
+            assert_eq!(f.audit_passes, m.train_records as u64);
             assert_eq!(f.phase, "preparation");
         }
         assert_eq!(
             aborted.preparation_cost.audit_passes,
-            rates * 2 * m.train_records as u64
+            rates * m.train_records as u64
         );
         assert_eq!(aborted.coverage.planned, 14);
         assert_eq!(
@@ -1402,17 +1417,14 @@ mod tests {
         assert_eq!(aborted.preparation_cost.runs, 0);
         assert_eq!(
             aborted.preparation_cost.record_passes,
-            rates * full_passes(&m)
+            rates * REFUSED_PASSES
         );
         assert_eq!(aborted.calibration_cost, PhaseCost::default());
         assert_eq!(
             aborted.compute.actual_audit_passes,
-            rates * 2 * m.train_records as u64
+            rates * m.train_records as u64
         );
-        assert_eq!(
-            aborted.compute.actual_record_passes,
-            rates * full_passes(&m)
-        );
+        assert_eq!(aborted.compute.actual_record_passes, rates * REFUSED_PASSES);
         assert_eq!(
             aborted.compute.planned_bound_record_passes,
             14 * full_passes(&m)
@@ -1427,11 +1439,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             summary["compute"]["actualRecordPasses"],
-            rates * full_passes(&m)
+            rates * REFUSED_PASSES
         );
         assert_eq!(
             summary["preparationCost"]["recordPasses"],
-            rates * full_passes(&m)
+            rates * REFUSED_PASSES
         );
         assert!(
             summary["error"]
@@ -1445,11 +1457,11 @@ mod tests {
         assert_eq!(runs.lines().count() as u64, rates);
         for line in runs.lines() {
             assert!(
-                line.contains(&format!("\"recordPasses\":{}", full_passes(&m))),
+                line.contains(&format!("\"recordPasses\":{REFUSED_PASSES}")),
                 "{line}"
             );
             assert!(
-                line.contains(&format!("\"auditPasses\":{}", 2 * m.train_records)),
+                line.contains(&format!("\"auditPasses\":{}", m.train_records)),
                 "{line}"
             );
         }

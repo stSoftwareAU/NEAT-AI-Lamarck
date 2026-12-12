@@ -202,13 +202,13 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.31.13"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.13#45b519791fe07267d655d17182ae96817956318f"
+version = "0.37.2"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.37.2#800c0fccd7267308a9d4774850fef41a3bb2a092"
 
 [[package]]
 name = "neat-core"
-version = "0.31.13"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.31.13#45b519791fe07267d655d17182ae96817956318f"
+version = "0.37.2"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.37.2#800c0fccd7267308a9d4774850fef41a3bb2a092"
 dependencies = [
  "neat-compact-f32",
  "serde",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_lamarck"
-version = "0.1.68"
+version = "0.1.69"
 dependencies = [
  "clap",
  "neat-core",

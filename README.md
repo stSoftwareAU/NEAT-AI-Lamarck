@@ -788,8 +788,8 @@ stays at 100% across an accept is the signature of a stale cache.
 ### Backpropagation
 
 Lamarck ports NEAT-AI backprop behaviour by wiring creatures through neat-core's
-`propagate_topological_loop` (the TS/WASM reverse-topo contract), then folding
-the result into an analyse-without-apply `LearningSignal`.
+`propagate_topological_loop_with_roles`, then folding the result into an
+analyse-without-apply `LearningSignal`.
 
 - Config / LR / limits / sparse ratio: `lamarck/src/backprop.rs`
 - Creature → `PropagateInput` layout + sparse RNG: `lamarck/src/propagate_layout.rs`
@@ -801,25 +801,27 @@ the result into an analyse-without-apply `LearningSignal`.
 A hidden neuron has no natural target — blame comes from the propagated learning
 signal, never an invented `expected_hidden - actual_hidden`.
 
-#### Aggregate neurons (MINIMUM / MAXIMUM / IF)
+#### Aggregate neurons (MINIMUM / MAXIMUM / IF / MEAN)
 
 A neuron's *squash* is its activation ("squashing") function — `TANH` on a
-typical hidden neuron; `MINIMUM`, `MAXIMUM` and `IF` are squashes too.
+typical hidden neuron; `MINIMUM`, `MAXIMUM`, `IF` and `MEAN` are squashes too.
 
-neat-core's reverse-topological loop hands aggregate squashes back as
-`PropagateOutcome::Special` and stops there — the TypeScript trainer runs a
-per-squash custom `propagate` instead. Lamarck's equivalent is to linearise the
-aggregate for each record: the neuron is presented to the loop as an `IDENTITY`
-sum over exactly the links that produced that record's activation (issue #83).
+Lamarck passes each synapse's role (condition / positive / negative / standard)
+to neat-core's `propagate_topological_loop_with_roles` (neat-core #929). For
+each record the loop presents an aggregate neuron as an `IDENTITY` sum over
+exactly the links that produced that record's activation (issue #83 moved into
+neat-core); `MEAN` keeps every inward link.
 
 ```mermaid
 flowchart LR
     subgraph record["per training record"]
-        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF"] --> B{"select carrying links"}
+        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF / MEAN"] --> B{"select carrying links"}
         B -->|MIN / MAX| C["single winning link"]
         B -->|IF| D["taken branch links<br/>(condition gates, never carries)"]
+        B -->|MEAN| G["every inward link"]
         C --> E["present as IDENTITY sum<br/>over the selection"]
         D --> E
+        G --> E
         E --> F["neat-core standard path:<br/>bias + weight deltas, error upstream"]
     end
 ```
