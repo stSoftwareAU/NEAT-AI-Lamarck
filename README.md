@@ -496,6 +496,8 @@ grafts are retired. New structural accepts are recorded back into the store —
 for a combo accept, each structural member is recorded at its **solo** weights,
 never the dampened merge, so replay cannot double-dampen.
 
+Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none carries a redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`.
+
 ### Creature validation gate
 
 `neat_core::creature_validate` is the single definition of a valid creature —

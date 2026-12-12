@@ -604,6 +604,51 @@ pub struct GraftReplayRequest<'a> {
     pub min_improvement: f64,
     /// Optional Phase-0 baseline when already known.
     pub baseline_hint: Option<&'a ScoreResult>,
+    /// Frozen edges the finaliser must never remove.
+    pub frozen: &'a crate::neutral_prune::FrozenEdges,
+}
+
+/// Outcome of building one single-graft candidate.
+enum SingleBuild {
+    /// A finalised creature to score.
+    Emit(CreatureExport),
+    /// The graft is a redundant zero edit; retire it.
+    Redundant,
+    /// Finalisation refused; leave the graft in the store.
+    Refused(String),
+}
+
+/// Apply one graft to the host, then finalise it.
+fn build_single(
+    host: &CreatureExport,
+    graft: &Graft,
+    finaliser: &mut crate::finalise::Finaliser<'_>,
+) -> Result<SingleBuild, String> {
+    use crate::finalise::Finalised;
+    let applied = apply_graft(host, graft)?;
+    Ok(match finaliser.finalise(&applied) {
+        Finalised::Kept => SingleBuild::Emit(applied),
+        Finalised::Compacted(c) => SingleBuild::Emit(c),
+        Finalised::Pointless => SingleBuild::Redundant,
+        Finalised::Refused(r) => SingleBuild::Refused(r),
+    })
+}
+
+/// Apply a group of grafts with stack dampening, then finalise the result.
+fn build_combo(
+    host: &CreatureExport,
+    grafts: &[&Graft],
+    finaliser: &mut crate::finalise::Finaliser<'_>,
+) -> Option<(CreatureExport, crate::combos::StackDampenReport)> {
+    let mut creature = apply_grafts(host, grafts).ok()?;
+    let singles: Result<Vec<_>, _> = grafts.iter().map(|g| apply_graft(host, g)).collect();
+    let singles = singles.ok()?;
+    let single_refs: Vec<&CreatureExport> = singles.iter().collect();
+    let contributors = new_synapse_contributor_counts(host, &single_refs);
+    let dampen = dampen_stacked_new_synapses(host, &mut creature, &contributors);
+    let ids: Vec<&str> = grafts.iter().map(|g| g.id.as_str()).collect();
+    let creature = finaliser.finalised_creature(&creature, &format!("graft combo {ids:?}"))?;
+    Some((creature, dampen))
 }
 
 /// A graft replay that left the host unchanged — nothing applicable, budget
@@ -643,7 +688,9 @@ pub fn replay_grafts(
         deadline,
         min_improvement,
         baseline_hint,
+        frozen,
     } = request;
+    let mut finaliser = crate::finalise::Finaliser::new(host, frozen);
     let mut scorer_successes = 0u64;
     let mut scorer_failures = 0u64;
 
@@ -712,8 +759,18 @@ pub fn replay_grafts(
 
     let mut stem_to_id: BTreeMap<String, String> = BTreeMap::new();
     for (i, graft) in applicable.iter().enumerate() {
-        let applied = match apply_graft(host, graft) {
-            Ok(c) => c,
+        let applied = match build_single(host, graft, &mut finaliser) {
+            Ok(SingleBuild::Emit(c)) => c,
+            Ok(SingleBuild::Redundant) => {
+                log::detail(&format!("graft retire {}: redundant-zero", graft.id));
+                store.retire(&graft.id, "redundant-zero");
+                continue;
+            }
+            Ok(SingleBuild::Refused(r)) => {
+                // A refusal is not a verdict on the graft, so keep it for later.
+                log::warn(&format!("graft {}: not replayed: {r}", graft.id));
+                continue;
+            }
             Err(e) => {
                 return Err(GraftReplayError { store, message: e });
             }
@@ -723,6 +780,17 @@ pub fn replay_grafts(
             return Err(GraftReplayError { store, message: e });
         }
         stem_to_id.insert(stem, graft.id.clone());
+    }
+
+    if stem_to_id.is_empty() {
+        let _ = fs::remove_dir_all(&singles_dir);
+        return Ok(no_change_result(
+            host,
+            baseline_hint,
+            store,
+            scorer_successes,
+            scorer_failures,
+        ));
     }
 
     let singles_scores = match score_batch(scorer, training_data, &singles_dir) {
@@ -801,7 +869,7 @@ pub fn replay_grafts(
     if let Some((graft, _)) = helpful.first()
         && let Some((stem, _)) = stem_to_id.iter().find(|(_, id)| *id == &graft.id)
         && let Some(result) = singles_scores.get(stem)
-        && let Ok(creature) = apply_graft(host, graft)
+        && let Ok(SingleBuild::Emit(creature)) = build_single(host, graft, &mut finaliser)
     {
         best_creature = creature;
         best_score = result.score;
@@ -840,18 +908,10 @@ pub fn replay_grafts(
                 BTreeMap::new();
             for (ci, idxs) in index_sets.iter().enumerate() {
                 let grafts: Vec<&Graft> = idxs.iter().map(|&i| &helpful[i].0).collect();
-                let Ok(mut creature) = apply_grafts(host, &grafts) else {
-                    continue;
-                };
                 let stem = format!("combo-{ci:03}-k{}", idxs.len());
-                let singles: Result<Vec<_>, _> =
-                    grafts.iter().map(|g| apply_graft(host, g)).collect();
-                let Ok(singles) = singles else {
+                let Some((creature, dampen)) = build_combo(host, &grafts, &mut finaliser) else {
                     continue;
                 };
-                let single_refs: Vec<&CreatureExport> = singles.iter().collect();
-                let contributors = new_synapse_contributor_counts(host, &single_refs);
-                let dampen = dampen_stacked_new_synapses(host, &mut creature, &contributors);
                 if let Some(msg) =
                     format_dampen_report(&format!("grafts: combo dampen {stem}"), &dampen)
                 {
@@ -894,19 +954,11 @@ pub fn replay_grafts(
                                         helpful.iter().find(|(g, _)| g.id == *id).map(|(g, _)| g)
                                     })
                                     .collect();
-                                let Ok(mut creature) = apply_grafts(host, &member_grafts) else {
+                                let Some((creature, dampen)) =
+                                    build_combo(host, &member_grafts, &mut finaliser)
+                                else {
                                     continue;
                                 };
-                                let singles: Result<Vec<_>, _> =
-                                    member_grafts.iter().map(|g| apply_graft(host, g)).collect();
-                                let Ok(singles) = singles else {
-                                    continue;
-                                };
-                                let single_refs: Vec<&CreatureExport> = singles.iter().collect();
-                                let contributors =
-                                    new_synapse_contributor_counts(host, &single_refs);
-                                let dampen =
-                                    dampen_stacked_new_synapses(host, &mut creature, &contributors);
                                 best_creature = creature;
                                 best_score = result.score;
                                 best_error = result.error;
@@ -1182,6 +1234,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1198,6 +1251,158 @@ mod tests {
             result.store.get("edge:input-0->o1").is_none(),
             "harmful-alone graft pruned"
         );
+    }
+
+    fn replay_with(
+        dir: &Path,
+        host: &CreatureExport,
+        store: GraftStore,
+        frozen: &crate::neutral_prune::FrozenEdges,
+    ) -> (GraftReplayResult, Arc<Mutex<usize>>) {
+        let calls = Arc::new(Mutex::new(0));
+        let scorer = GraftScriptedScorer {
+            helpful_edge: true,
+            calls: calls.clone(),
+        };
+        let result = replay_grafts(
+            &scorer,
+            GraftReplayRequest {
+                host,
+                store,
+                training_data: dir,
+                work_dir: &dir.join("work"),
+                deadline: Instant::now() + Duration::from_secs(30),
+                min_improvement: 1e-6,
+                baseline_hint: None,
+                frozen,
+            },
+        )
+        .unwrap();
+        (result, calls)
+    }
+
+    #[test]
+    fn zero_weight_graft_is_retired_and_never_scored() {
+        let dir = tempdir().unwrap();
+        let host = tiny_creature();
+        let mut store = GraftStore::new();
+        let mut zero = graft_from_add_synapse("input-0", "o1", 0.0);
+        zero.id = "edge:input-0->o1".into();
+        store.upsert(zero);
+        store.upsert(graft_from_add_synapse("input-1", "h1", 0.05));
+
+        let (result, _) = replay_with(
+            dir.path(),
+            &host,
+            store,
+            &crate::neutral_prune::FrozenEdges::default(),
+        );
+        assert_eq!(result.store.retired.len(), 1);
+        assert_eq!(result.store.retired[0].id, "edge:input-0->o1");
+        assert_eq!(result.store.retired[0].reason, "redundant-zero");
+        assert_eq!(result.grafts_applied, 1);
+        assert!(result.store.get("edge:input-1->h1").is_some());
+        assert!(result.creature.synapses.iter().all(|s| s.weight != 0.0));
+    }
+
+    #[test]
+    fn refused_finalisation_does_not_retire_the_graft() {
+        let host_json = r#"{
+          "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
+          "neurons":[
+            {"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY"},
+            {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+          ],
+          "synapses":[
+            {"fromUUID":"input-0","toUUID":"h1","weight":1.0},
+            {"fromUUID":"input-1","toUUID":"h1","weight":0.0,"frozen":true},
+            {"fromUUID":"h1","toUUID":"o1","weight":1.0}
+          ]
+        }"#;
+        let host = parse_creature_json(host_json).unwrap();
+        let frozen = crate::neutral_prune::FrozenEdges::from_creature_json(host_json);
+        let make_store = || {
+            let mut store = GraftStore::new();
+            let mut zero = graft_from_add_synapse("input-0", "o1", 0.0);
+            zero.id = "edge:input-0->o1".into();
+            store.upsert(zero);
+            store
+        };
+
+        let dir = tempdir().unwrap();
+        let (result, _) = replay_with(dir.path(), &host, make_store(), &frozen);
+        assert!(result.store.retired.is_empty());
+        assert!(result.store.get("edge:input-0->o1").is_some());
+
+        let dir = tempdir().unwrap();
+        let none = crate::neutral_prune::FrozenEdges::default();
+        let (result, _) = replay_with(dir.path(), &host, make_store(), &none);
+        assert_eq!(result.store.retired.len(), 1);
+        assert_eq!(result.store.retired[0].reason, "redundant-zero");
+    }
+
+    #[test]
+    fn graft_with_only_zero_edges_never_reaches_the_scorer() {
+        let dir = tempdir().unwrap();
+        let host = tiny_creature();
+        let mut store = GraftStore::new();
+        store.upsert(graft_from_add_synapse("input-1", "h1", 0.0));
+
+        let (result, calls) = replay_with(
+            dir.path(),
+            &host,
+            store,
+            &crate::neutral_prune::FrozenEdges::default(),
+        );
+        assert_eq!(*calls.lock().unwrap(), 0);
+        assert_eq!(result.store.retired.len(), 1);
+        assert_eq!(result.store.retired[0].reason, "redundant-zero");
+        assert_eq!(result.grafts_applied, 0);
+    }
+
+    #[test]
+    fn grown_neuron_with_zero_outward_edge_is_retired() {
+        let dir = tempdir().unwrap();
+        let host = tiny_creature();
+        let mut store = GraftStore::new();
+        store.upsert(Graft {
+            id: "neuron:hx".into(),
+            kind: GraftKind::AddNeuronBridge,
+            neurons: vec![GraftNeuron {
+                uuid: "hx".into(),
+                bias: 0.0,
+                squash: Some("IDENTITY".into()),
+            }],
+            synapses: vec![
+                GraftSynapse {
+                    from_uuid: "input-0".into(),
+                    to_uuid: "hx".into(),
+                    weight: 0.5,
+                    synapse_type: None,
+                },
+                GraftSynapse {
+                    from_uuid: "hx".into(),
+                    to_uuid: "o1".into(),
+                    weight: 0.0,
+                    synapse_type: None,
+                },
+            ],
+            requires: vec!["input-0".into(), "o1".into()],
+            stats: GraftStats::new_now(),
+        });
+
+        let (result, calls) = replay_with(
+            dir.path(),
+            &host,
+            store,
+            &crate::neutral_prune::FrozenEdges::default(),
+        );
+        assert_eq!(*calls.lock().unwrap(), 0);
+        assert_eq!(result.store.retired.len(), 1);
+        assert_eq!(result.store.retired[0].id, "neuron:hx");
+        assert_eq!(result.store.retired[0].reason, "redundant-zero");
+        assert_eq!(result.grafts_applied, 0);
+        assert!(result.creature.neurons.iter().all(|n| n.uuid != "hx"));
     }
 
     #[test]
@@ -1233,6 +1438,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(5),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1277,6 +1483,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1359,6 +1566,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1439,6 +1647,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1492,6 +1701,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .unwrap();
@@ -1538,6 +1748,7 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(30),
                 min_improvement: 1e-6,
                 baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
             },
         )
         .expect_err("work_dir as file should fail");
