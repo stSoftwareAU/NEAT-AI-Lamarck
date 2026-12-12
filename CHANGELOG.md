@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Candidates are finalised before they reach the scorer (Issue #301).**
+  A new `finalise` module runs once per completed candidate and drops any
+  redundant exact-zero (`+0.0` or `-0.0`) synapse using neat-core's canonical
+  `prune_zero_weight_synapses` followed by `cleanup_creature`, which also
+  removes the neurons the zero edges stranded. There is no local epsilon and no
+  hand-written graph rewrite. Edges that core keeps (aggregate, IF role and
+  output semantics) are left alone, a compaction that would remove a `frozen`
+  edge is refused, and a candidate that collapses back to the incumbent is
+  dropped as pointless. Near-zero weights that are not exactly zero are left
+  to neat-core #895.
+
 
 - **Opt-in neutral-synapse pruning arm retained (Issue #305).**
   `--neutral-prune` (off by default, crate 0.1.66) nominates an edge for a
