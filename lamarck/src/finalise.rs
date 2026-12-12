@@ -7,6 +7,12 @@
 //! It runs once per completed candidate (a structural edit or a weight-update
 //! batch), never per edge, and never scans the corpus.
 //!
+//! A zero edge the incumbent carries only trips compaction when core keeps it
+//! there on purpose (a *required* zero): whether it stays required depends on
+//! the rest of the candidate, so the completed edit has to be re-judged by
+//! core. Zero edges core would already prune from the incumbent are
+//! pre-existing clutter and never trigger compaction (issue #297).
+//!
 //! Near-zero weights that are not exactly `±0.0` are not this module's concern:
 //! score-gated near-zero pruning belongs to neat-core #895.
 
@@ -22,8 +28,8 @@ type EdgeKey = (String, String, Option<String>);
 /// Outcome of finalising one candidate.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Finalised {
-    /// The candidate introduced no new exact-zero edge, or core keeps every one
-    /// it did: emit as built.
+    /// The candidate carries no exact-zero edge that is new or required in the
+    /// incumbent, or core keeps every one it carries: emit as built.
     Kept,
     /// Core pruned the redundant zero edges and cleaned up what they stranded.
     Compacted(CreatureExport),
@@ -51,6 +57,7 @@ pub struct Finaliser<'a> {
     incumbent: &'a CreatureExport,
     frozen: &'a FrozenEdges,
     incumbent_uuids: HashSet<String>,
+    /// Incumbent exact-zero edges core would prune from it (pre-existing clutter).
     incumbent_zero_edges: HashSet<EdgeKey>,
     incumbent_fingerprint: Option<u64>,
     canonical_fingerprint: Option<Option<u64>>,
@@ -62,16 +69,31 @@ fn edge_key(from: &str, to: &str, synapse_type: &Option<String>) -> EdgeKey {
 }
 
 impl<'a> Finaliser<'a> {
-    /// Build a finaliser for `incumbent`; its own exact-zero edges never
-    /// trigger compaction.
+    /// Build a finaliser for `incumbent`. Its redundant exact-zero edges (the
+    /// ones core would prune from it) never trigger compaction; the zero edges
+    /// core keeps as required still do, since a completed edit can make them
+    /// redundant.
     pub fn new(incumbent: &'a CreatureExport, frozen: &'a FrozenEdges) -> Self {
         let incumbent_uuids = incumbent.neurons.iter().map(|n| n.uuid.clone()).collect();
-        let incumbent_zero_edges = incumbent
+        let mut incumbent_zero_edges: HashSet<EdgeKey> = incumbent
             .synapses
             .iter()
             .filter(|s| s.weight == 0.0)
             .map(|s| edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type))
             .collect();
+        if !incumbent_zero_edges.is_empty() {
+            // Zeros core keeps in the incumbent are required there; they are
+            // not exempt because a candidate can make them redundant.
+            for s in &prune_zero_weight_synapses(incumbent).creature.synapses {
+                if s.weight == 0.0 {
+                    incumbent_zero_edges.remove(&edge_key(
+                        &s.from_uuid,
+                        &s.to_uuid,
+                        &s.synapse_type,
+                    ));
+                }
+            }
+        }
         Self {
             incumbent,
             frozen,
@@ -96,7 +118,7 @@ impl<'a> Finaliser<'a> {
     }
 
     fn decide(&mut self, candidate: &CreatureExport) -> Finalised {
-        // Fast path: no new exact-zero edge, so no core call.
+        // Fast path: no new or required exact-zero edge, so no core call.
         let introduces_zero = candidate.synapses.iter().any(|s| {
             s.weight == 0.0
                 && !self.incumbent_zero_edges.contains(&edge_key(
@@ -492,6 +514,33 @@ mod tests {
         let mut f = Finaliser::new(&inc, &frozen);
         assert_eq!(f.finalise(&cand), Finalised::Kept);
         assert_eq!(f.summary(), None);
+    }
+
+    #[test]
+    fn inherited_required_zero_made_redundant_is_compacted() {
+        // The incumbent's only inbound edge into the output is a zero: required.
+        let inc_syn = vec![syn("input-0", "h1", "1.0"), syn("h1", "o1", "0.0")];
+        let inc = parse_creature_json(&json(&[H1, O1], &inc_syn, "")).unwrap();
+        let mut cand_syn = inc_syn.clone();
+        cand_syn.push(syn("input-0", "o1", "0.5"));
+        let cand = parse_creature_json(&json(&[H1, O1], &cand_syn, "")).unwrap();
+        let frozen = no_frozen();
+        let mut f = Finaliser::new(&inc, &frozen);
+        let Finalised::Compacted(out) = f.finalise(&cand) else {
+            panic!("expected Compacted");
+        };
+        assert_eq!(out.synapses.len(), 1);
+        assert_eq!(weight(&out, "input-0", "o1"), Some(0.5));
+        for inputs in [[0.5f32, -1.25], [-3.0, 2.0], [0.0, 0.0]] {
+            assert_eq!(outputs(&cand, &inputs), outputs(&out, &inputs));
+        }
+
+        // Control: an edit that leaves the zero required is emitted as built.
+        let mut other_syn = inc_syn.clone();
+        other_syn.push(syn("input-1", "h1", "0.3"));
+        let other = parse_creature_json(&json(&[H1, O1], &other_syn, "")).unwrap();
+        assert_eq!(f.finalise(&other), Finalised::Kept);
+        assert_eq!(weight(&other, "h1", "o1"), Some(0.0));
     }
 
     #[test]

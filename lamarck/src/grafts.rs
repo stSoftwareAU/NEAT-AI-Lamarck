@@ -1405,6 +1405,150 @@ mod tests {
         assert!(result.creature.neurons.iter().all(|n| n.uuid != "hx"));
     }
 
+    /// Scores every non-baseline candidate as a small improvement and keeps
+    /// the creature of each so a test can see what reached the scorer.
+    struct RecordingScorer {
+        seen: Arc<Mutex<Vec<CreatureExport>>>,
+    }
+
+    impl DirectoryScorer for RecordingScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &Path,
+            _training_data: &Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<BTreeMap<String, ScoreResult>, crate::scorer::ScorerError> {
+            let mut map = BTreeMap::new();
+            for entry in fs::read_dir(candidates_dir).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let score = if stem == "baseline" {
+                    0.5
+                } else {
+                    let text = fs::read_to_string(entry.path()).unwrap();
+                    self.seen
+                        .lock()
+                        .unwrap()
+                        .push(parse_creature_json(&text).unwrap());
+                    0.5 + 2e-6
+                };
+                map.insert(
+                    stem.to_string(),
+                    ScoreResult {
+                        score,
+                        error: 1.0 - score,
+                        complexity_penalty: 0.0,
+                    },
+                );
+            }
+            Ok(map)
+        }
+    }
+
+    /// Incumbent whose only inbound edge into the IDENTITY output is an exact
+    /// zero from `h1`: core keeps it, because no other inbound survives.
+    fn required_zero_host() -> CreatureExport {
+        parse_creature_json(
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY"},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h1","weight":1.0},
+                {"fromUUID":"h1","toUUID":"o1","weight":0.0}
+              ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn replay_recording(graft: Graft, host: &CreatureExport) -> Vec<CreatureExport> {
+        let dir = tempdir().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let scorer = RecordingScorer { seen: seen.clone() };
+        let mut store = GraftStore::new();
+        store.upsert(graft);
+        replay_grafts(
+            &scorer,
+            GraftReplayRequest {
+                host,
+                store,
+                training_data: dir.path(),
+                work_dir: &dir.path().join("work"),
+                deadline: Instant::now() + Duration::from_secs(30),
+                min_improvement: 1e-6,
+                baseline_hint: None,
+                frozen: &crate::neutral_prune::FrozenEdges::default(),
+            },
+        )
+        .unwrap();
+        seen.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn graft_that_makes_an_inherited_zero_redundant_is_compacted() {
+        let host = required_zero_host();
+        // The zero stays in the incumbent: it is required there.
+        assert!(
+            host.synapses
+                .iter()
+                .any(|s| s.from_uuid == "h1" && s.weight == 0.0)
+        );
+
+        // input-0 -> o1 gives the output a live inbound, so h1 -> o1 is now
+        // redundant and the branch it fed is dead.
+        let seen = replay_recording(graft_from_add_synapse("input-0", "o1", 0.5), &host);
+        assert!(!seen.is_empty(), "the graft reaches the scorer");
+        for c in &seen {
+            assert!(c.synapses.iter().all(|s| s.weight != 0.0), "{c:?}");
+            let kept = c
+                .synapses
+                .iter()
+                .find(|s| s.from_uuid == "input-0" && s.to_uuid == "o1")
+                .expect("graft edge preserved");
+            assert_eq!(kept.weight, 0.5);
+            // Prediction parity: the zero edge contributed nothing.
+            let applied =
+                apply_graft(&host, &graft_from_add_synapse("input-0", "o1", 0.5)).unwrap();
+            for inputs in [[0.5f32, -1.25], [-3.0, 2.0], [7.5, -0.125]] {
+                let run = |creature: &CreatureExport| {
+                    let mut network = neat_core::compile_creature(creature).unwrap();
+                    let trace = network.activate_and_trace(&inputs, creature.output);
+                    trace[trace.len() - creature.output..]
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<u32>>()
+                };
+                assert_eq!(run(&applied), run(c));
+            }
+        }
+    }
+
+    #[test]
+    fn graft_that_leaves_an_inherited_zero_required_keeps_it() {
+        let host = required_zero_host();
+        // input-1 -> h1 does not touch the output's inbound set: control.
+        let seen = replay_recording(graft_from_add_synapse("input-1", "h1", 0.05), &host);
+        assert!(!seen.is_empty(), "the graft reaches the scorer");
+        for c in &seen {
+            let zero = c
+                .synapses
+                .iter()
+                .find(|s| s.from_uuid == "h1" && s.to_uuid == "o1")
+                .expect("required zero edge kept");
+            assert_eq!(zero.weight, 0.0);
+            assert!(
+                c.synapses
+                    .iter()
+                    .any(|s| s.from_uuid == "input-1" && s.weight == 0.05)
+            );
+        }
+    }
+
     #[test]
     fn replay_removes_inapplicable_immediately() {
         let dir = tempdir().unwrap();
