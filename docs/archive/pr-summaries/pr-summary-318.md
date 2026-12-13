@@ -30,12 +30,20 @@ already survives the write (issue #313). Closes #318
   synapse. The weight of an unfrozen synapse that merely touches a frozen
   neuron is not a frozen value: the issue fixes that synapse's topology, not
   its weight.
-- **Refit (assumption):** Lamarck has no separate refit command. A candidate
-  that changes exactly one frozen value, to a finite value, is treated as the
-  issue's "explicit refit: one caller-supplied finite value per candidate";
-  Lamarck scores it like any other candidate. A candidate that changes two or
-  more frozen values, or sets one to a non-finite value, is refused. Each
-  candidate is judged on its own, so refusing one value never drops another.
+- **Refit (explicit, caller-supplied):** Lamarck's own optimisation never
+  changes a frozen value: `FrozenEdges::breach` takes `refit: Option<&FrozenRefit>`
+  and, with `None` (every ordinary, follow-up, neutral-prune, combo and graft
+  candidate), refuses any candidate whose frozen bias or weight differs, to any
+  value. A caller makes the issue's "explicit refit: one caller-supplied finite
+  value per candidate" through `Finaliser::finalise_refit(candidate, &FrozenRefit
+  { target, value })`, where `target` is `FrozenTarget::Bias(uuid)` or
+  `FrozenTarget::Weight { from_uuid, to_uuid, synapse_type }`. The candidate
+  must change exactly that frozen target to exactly `value` and nothing else
+  frozen; a non-finite `value`, a target that is not a frozen value of the
+  incumbent, a different value or target, or a second frozen change is refused.
+  Each candidate is judged on its own, so refusing one never drops another.
+  Lamarck has no CLI or run-loop request for a refit yet: `finalise_refit` is
+  the library entry point, and the run loop only ever uses the no-refit path.
   The failed-candidate cache skips only values within its tolerance of one
   already rejected.
 - **Replaced rule:** the old check refused only a compaction that removed a
@@ -63,10 +71,10 @@ flowchart LR
     Z --> S["scorer"]
 ```
 
-- `lamarck/src/neutral_prune.rs`: adds `FrozenEdges::breach`, and the
-  `FrozenEdges` doc comment now names this use.
-- `lamarck/src/finalise.rs`: `decide` calls `breach` first, then again on the
-  compacted creature (replacing the old frozen-edge loop). The module header
+- `lamarck/src/neutral_prune.rs`: adds `FrozenEdges::breach`, `FrozenRefit`
+  and `FrozenTarget`, and the `FrozenEdges` doc comment now names this use.
+- `lamarck/src/finalise.rs`: `decide` calls `breach` first (no refit for `finalise`, the caller's refit
+  for `finalise_refit`), then again on the compacted creature (replacing the old frozen-edge loop). The module header
   and the `Finalised::Refused` doc are updated.
 - `README.md`: a new paragraph after the finalisation paragraph states the
   contract, and the `finalise.rs` layout comment names the guard.
@@ -89,6 +97,14 @@ flowchart LR
     `assert_eq!(topology_of(&best), topology_of(&input))`. The best creature
     had five neurons (three grown, squash ABSOLUTE) and had lost `h1 -> o1`.
     It passes at the head.
+- `lamarck/src/run.rs::ordinary_run_leaves_frozen_values_unchanged` (new,
+  end to end, review fix): `ValueChangeScorer` rewards any candidate that
+  changes `h1`'s bias or the `h1 -> o1` weight. Control without frozen flags
+  changes a value; with `h1` and `h1 -> o1` frozen, the best creature keeps
+  both exactly. Red run: with the no-refit branch of `breach` returning `None`,
+  the test failed at `frozen weight of h1 -> o1` (the weight became
+  1.0044593408108171), so ordinary generated candidates did change frozen
+  values; it passes at the head.
 - New `lamarck/src/finalise.rs` tests drive the real `Finaliser`. Each refusal
   test asserts the specific reason and checks that the same candidate is
   `Kept` with no frozen set:
@@ -97,12 +113,17 @@ flowchart LR
   - `synapse_added_on_frozen_neuron_is_refused`
   - `synapse_retargeted_off_frozen_neuron_is_refused`
   - `unfrozen_weight_touching_frozen_neuron_is_not_a_frozen_value` (kept)
-  - `single_finite_refit_is_kept` (one weight, then one bias)
-  - `two_frozen_values_in_one_candidate_are_refused`
-  - `non_finite_refit_is_refused` (infinity and NaN, weight and bias)
-  - `refused_refit_does_not_drop_another`: a batch of refit A, a two-value
-    candidate and refit B keeps A and B in order, and the tally records one
-    refusal.
+  - `ordinary_candidate_cannot_change_a_frozen_value` (one frozen weight, then
+    one frozen bias, both finite: refused as `outside an explicit refit`, also
+    through `finalise_candidates`)
+  - `explicit_refit_of_the_named_value_is_scored` (weight, then bias: `Kept`)
+  - `refit_must_match_the_requested_target_and_value` (wrong value, wrong
+    target, unfrozen target)
+  - `refit_may_not_carry_a_second_change` (and topology is still guarded)
+  - `non_finite_refit_is_refused` (infinity, negative infinity and NaN, weight
+    and bias)
+  - `refused_refit_does_not_drop_another`: refit A, a two-value refit and refit
+    B give `Kept`, `Refused`, `Kept`, and the tally records one refusal.
 - Existing tests left unedited that cover the replaced rule:
   `frozen_edge_guard_refuses_and_control_compacts` (the compaction refusal
   still names `frozen`), `grafts::tests::refused_finalisation_does_not_retire_the_graft`,
@@ -112,11 +133,15 @@ flowchart LR
 - `lamarck/tests/readme_contract.rs::readme_glosses_squash_where_it_is_first_used`
   failed on the first gate run, because the new paragraph became the first
   use of `squash`. The paragraph now glosses it, and the test passes.
-- `./quality.sh < /dev/null` passed on `ad74996` ("All quality checks
-  passed!").
+- `./quality.sh < /dev/null` passed on the review-fix working tree ("All
+  quality checks passed!"), including `cargo fmt`, clippy with
+  `-D warnings`, the unit tests and markdownlint.
 
 ## Not done
 
-None. GitHub CI has not been observed on this branch yet.
+No CLI flag or run-loop request produces a refit yet: `Finaliser::finalise_refit`
+is the library entry point for a caller, and the run loop uses only the
+no-refit path, so ordinary optimisation cannot change a frozen value. GitHub CI
+has not been observed on the review-fix head yet.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
