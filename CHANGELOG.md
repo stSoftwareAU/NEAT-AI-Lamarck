@@ -421,6 +421,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Frozen neurons and synapses stay in place (Issue #318).** Every creature
+  sent to the scorer (candidates, follow-ups, neutral-prune removals, combos
+  and graft replays) now passes a frozen-contract check in the finaliser,
+  using `FrozenEdges::breach`, and a breach is dropped with a logged reason
+  instead of being scored. A frozen neuron is not removed and keeps its `type`
+  and `squash`; no synapse into or out of it, and no frozen synapse, is added,
+  removed or retargeted. A frozen value (a frozen neuron's bias or a frozen
+  synapse's weight) never changes in ordinary optimisation: a generated
+  candidate that changes one is refused. It changes only in an explicit
+  caller-supplied refit (`Finaliser::finalise_refit`) that names one frozen
+  target and one finite value; the candidate must change exactly that target
+  to exactly that value. A non-finite or unfrozen target, a different value or
+  a second frozen change is refused.
+  Each candidate is judged alone, so one refused refit never drops another,
+  and the failed-candidate cache only skips a value within its tolerance of
+  one already rejected. The same check runs on the compacted creature, so
+  zero-weight compaction cannot remove frozen structure either. A graft whose
+  replay is refused this way stays in the store.
 - **Frozen flags survive the check-in write (Issue #313).** neat-core's export
   types carry no `frozen` field, so a `"frozen": true` on `neurons[]` or
   `synapses[]` of the input creature was silently dropped from `best.json`,

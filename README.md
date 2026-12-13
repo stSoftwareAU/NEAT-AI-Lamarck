@@ -498,6 +498,8 @@ never the dampened merge, so replay cannot double-dampen.
 
 Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
+The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction, and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
+
 ### Creature validation gate
 
 `neat_core::creature_validate` is the single definition of a valid creature —
@@ -2184,7 +2186,7 @@ NEAT-AI-Lamarck/
     ├── neighbourhood.rs     # bounded focus-region expansion (issue #222)
     ├── structural.rs        # graph mutation primitives + residual ranking
     ├── combos.rs            # candidate merging and stacked-synapse dampening
-    ├── finalise.rs          # canonical zero-weight finalisation before scoring (issue #301)
+    ├── finalise.rs          # zero-weight finalisation + frozen guard before scoring (#301, #318)
     ├── grafts.rs            # structural graft store and phase-G replay
     ├── scorer.rs
     ├── scorer_cost.rs      # fixed vs marginal per-call scorer cost (issue #112)

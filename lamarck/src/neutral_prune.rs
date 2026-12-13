@@ -38,7 +38,9 @@ pub type SourceStatsMap = HashMap<(String, String), EdgeSourceStats>;
 ///
 /// Used to keep frozen structure out of removal (issue #305: [`Self::blocks`]
 /// covers frozen synapses and any synapse into or out of a frozen neuron) and
-/// to re-attach `"frozen": true` to written creatures (issue #313).
+/// to re-attach `"frozen": true` to written creatures (issue #313), and to
+/// refuse any candidate that breaks the frozen contract ([`Self::breach`],
+/// issue #318).
 ///
 /// `CreatureExport` carries no `frozen` flag, so the set is read once from the
 /// raw creature JSON, using the same `frozen` keys on `neurons[]` and
@@ -110,6 +112,188 @@ impl FrozenEdges {
     pub fn is_empty(&self) -> bool {
         self.neurons.is_empty() && self.synapses.is_empty()
     }
+
+    /// Why `candidate` breaks the frozen contract against `incumbent`, or `None` (issue #318).
+    ///
+    /// A frozen neuron stays, with its type and squash. No synapse on frozen
+    /// structure ([`Self::blocks`]) is added, removed or retargeted. A frozen
+    /// value (a frozen neuron's bias or a frozen synapse's weight) changes only
+    /// in an explicit caller-supplied `refit`: exactly one finite value, on
+    /// the target the caller named, equal to the value the caller supplied.
+    /// With `refit == None` (ordinary optimisation) no frozen value may change.
+    pub fn breach(
+        &self,
+        incumbent: &CreatureExport,
+        candidate: &CreatureExport,
+        refit: Option<&FrozenRefit>,
+    ) -> Option<String> {
+        if let Some(r) = refit {
+            if !r.value.is_finite() {
+                return Some(format!("refit of {} is non-finite", r.target));
+            }
+            if !self.holds_value(incumbent, &r.target) {
+                return Some(format!("refit targets {}, which is not frozen", r.target));
+            }
+        }
+        if self.is_empty() {
+            return None;
+        }
+        let cand_neurons: HashMap<&str, &neat_core::NeuronExport> = candidate
+            .neurons
+            .iter()
+            .map(|n| (n.uuid.as_str(), n))
+            .collect();
+        let mut changed: Vec<(FrozenTarget, f64)> = Vec::new();
+        let mut note = |target: FrozenTarget, before: f64, after: f64| {
+            if !(before == after) {
+                changed.push((target, after));
+            }
+        };
+        for n in incumbent
+            .neurons
+            .iter()
+            .filter(|n| self.is_frozen_neuron(&n.uuid))
+        {
+            let Some(c) = cand_neurons.get(n.uuid.as_str()) else {
+                return Some(format!("removes frozen neuron {}", n.uuid));
+            };
+            if c.neuron_type != n.neuron_type {
+                return Some(format!("changes the type of frozen neuron {}", n.uuid));
+            }
+            if c.squash != n.squash {
+                return Some(format!("changes the squash of frozen neuron {}", n.uuid));
+            }
+            note(FrozenTarget::Bias(n.uuid.clone()), n.bias, c.bias);
+        }
+
+        let guarded = |s: &'_ neat_core::SynapseExport| {
+            self.blocks(&s.from_uuid, &s.to_uuid, &s.synapse_type)
+        };
+        let key = |s: &'_ neat_core::SynapseExport| -> (String, String, Option<String>) {
+            (
+                s.from_uuid.clone(),
+                s.to_uuid.clone(),
+                s.synapse_type.clone(),
+            )
+        };
+        let cand_edges: HashMap<(String, String, Option<String>), f64> = candidate
+            .synapses
+            .iter()
+            .filter(|s| guarded(s))
+            .map(|s| (key(s), s.weight))
+            .collect();
+        let mut inc_edges: HashSet<(String, String, Option<String>)> = HashSet::new();
+        for s in incumbent.synapses.iter().filter(|s| guarded(s)) {
+            let k = key(s);
+            match cand_edges.get(&k) {
+                None => {
+                    return Some(format!(
+                        "removes or retargets synapse {} -> {} on frozen structure",
+                        s.from_uuid, s.to_uuid
+                    ));
+                }
+                Some(&after) => {
+                    if self.is_frozen_synapse(&s.from_uuid, &s.to_uuid, &s.synapse_type) {
+                        note(
+                            FrozenTarget::Weight {
+                                from_uuid: s.from_uuid.clone(),
+                                to_uuid: s.to_uuid.clone(),
+                                synapse_type: s.synapse_type.clone(),
+                            },
+                            s.weight,
+                            after,
+                        );
+                    }
+                }
+            }
+            inc_edges.insert(k);
+        }
+        for s in candidate.synapses.iter().filter(|s| guarded(s)) {
+            if !inc_edges.contains(&key(s)) {
+                return Some(format!(
+                    "adds synapse {} -> {} on frozen structure",
+                    s.from_uuid, s.to_uuid
+                ));
+            }
+        }
+
+        let Some(refit) = refit else {
+            return changed
+                .first()
+                .map(|(target, _)| format!("changes {target} outside an explicit refit"));
+        };
+        match changed.as_slice() {
+            [] => None,
+            [(target, after)] if *target == refit.target && *after == refit.value => None,
+            [(target, _)] => Some(format!(
+                "changes {target}, not the requested refit of {} to {}",
+                refit.target, refit.value
+            )),
+            many => Some(format!(
+                "changes {} frozen values in one candidate; a refit carries one",
+                many.len()
+            )),
+        }
+    }
+
+    /// True when `target` names a frozen value that `incumbent` holds.
+    fn holds_value(&self, incumbent: &CreatureExport, target: &FrozenTarget) -> bool {
+        match target {
+            FrozenTarget::Bias(uuid) => {
+                self.is_frozen_neuron(uuid) && incumbent.neurons.iter().any(|n| &n.uuid == uuid)
+            }
+            FrozenTarget::Weight {
+                from_uuid,
+                to_uuid,
+                synapse_type,
+            } => {
+                self.is_frozen_synapse(from_uuid, to_uuid, synapse_type)
+                    && incumbent.synapses.iter().any(|s| {
+                        &s.from_uuid == from_uuid
+                            && &s.to_uuid == to_uuid
+                            && &s.synapse_type == synapse_type
+                    })
+            }
+        }
+    }
+}
+
+/// One frozen value: a frozen neuron's bias or a frozen synapse's weight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrozenTarget {
+    /// The bias of the frozen neuron with this uuid.
+    Bias(String),
+    /// The weight of the frozen synapse `(from, to, type)`.
+    Weight {
+        /// Source neuron uuid.
+        from_uuid: String,
+        /// Target neuron uuid.
+        to_uuid: String,
+        /// Synapse role label, when the edge carries one.
+        synapse_type: Option<String>,
+    },
+}
+
+impl fmt::Display for FrozenTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FrozenTarget::Bias(uuid) => write!(f, "bias of frozen neuron {uuid}"),
+            FrozenTarget::Weight {
+                from_uuid, to_uuid, ..
+            } => write!(f, "weight of frozen synapse {from_uuid} -> {to_uuid}"),
+        }
+    }
+}
+
+/// An explicit caller-supplied refit of one frozen value (issue #318): the
+/// target and the one finite value the caller wants it set to. Ordinary
+/// optimisation never carries one, so it can never change a frozen value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrozenRefit {
+    /// The frozen value the caller chose.
+    pub target: FrozenTarget,
+    /// The finite value the caller supplied.
+    pub value: f64,
 }
 
 /// An edge suspected redundant by a neutral, material perturbation.

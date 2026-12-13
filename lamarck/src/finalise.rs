@@ -7,6 +7,15 @@
 //! It runs once per completed candidate (a structural edit or a weight-update
 //! batch), never per edge, and never scans the corpus.
 //!
+//! It also refuses any candidate that breaks the frozen contract (issue #318)
+//! against the incumbent, before and after compaction: a frozen neuron is
+//! never removed or changed in type or squash, no synapse on frozen structure
+//! is added, removed or retargeted, and a frozen value (a frozen bias or
+//! weight) changes only in an explicit caller-supplied refit
+//! ([`Finaliser::finalise_refit`]): one finite value on the target the caller
+//! named. Ordinary candidates carry no refit, so they never change a frozen
+//! value. The rule is owned by `FrozenEdges::breach`.
+//!
 //! A zero edge the incumbent carries only trips compaction when core keeps it
 //! there on purpose (a *required* zero): whether it stays required depends on
 //! the rest of the candidate, so the completed edit has to be re-judged by
@@ -21,7 +30,7 @@ use std::collections::HashSet;
 use neat_core::{CreatureExport, cleanup_creature, prune_zero_weight_synapses};
 
 use crate::candidates::{Candidate, candidate_fingerprint};
-use crate::neutral_prune::FrozenEdges;
+use crate::neutral_prune::{FrozenEdges, FrozenRefit};
 
 type EdgeKey = (String, String, Option<String>);
 
@@ -35,7 +44,8 @@ pub enum Finalised {
     Compacted(CreatureExport),
     /// Once finalised the candidate is the incumbent again: nothing to score.
     Pointless,
-    /// No emittable creature; the reason names the cause.
+    /// No emittable creature (including a frozen-contract breach, issue #318);
+    /// the reason names the cause.
     Refused(String),
 }
 
@@ -107,7 +117,23 @@ impl<'a> Finaliser<'a> {
 
     /// Finalise one candidate; each call counts exactly one outcome.
     pub fn finalise(&mut self, candidate: &CreatureExport) -> Finalised {
-        let outcome = self.decide(candidate);
+        self.finalise_with(candidate, None)
+    }
+
+    /// Finalise one explicit caller-supplied refit of a frozen value (issue
+    /// #318). `candidate` may change only the frozen value `refit` names, to
+    /// the value it carries; anything else is refused. The caller scores the
+    /// result; a refusal here never affects another candidate.
+    pub fn finalise_refit(&mut self, candidate: &CreatureExport, refit: &FrozenRefit) -> Finalised {
+        self.finalise_with(candidate, Some(refit))
+    }
+
+    fn finalise_with(
+        &mut self,
+        candidate: &CreatureExport,
+        refit: Option<&FrozenRefit>,
+    ) -> Finalised {
+        let outcome = self.decide(candidate, refit);
         match &outcome {
             Finalised::Kept => self.tally.kept += 1,
             Finalised::Compacted(_) => self.tally.compacted += 1,
@@ -117,7 +143,10 @@ impl<'a> Finaliser<'a> {
         outcome
     }
 
-    fn decide(&mut self, candidate: &CreatureExport) -> Finalised {
+    fn decide(&mut self, candidate: &CreatureExport, refit: Option<&FrozenRefit>) -> Finalised {
+        if let Some(reason) = self.frozen.breach(self.incumbent, candidate, refit) {
+            return Finalised::Refused(reason);
+        }
         // Fast path: no new or required exact-zero edge, so no core call.
         let introduces_zero = candidate.synapses.iter().any(|s| {
             s.weight == 0.0
@@ -148,23 +177,8 @@ impl<'a> Finaliser<'a> {
             }
         };
 
-        let survivors: HashSet<EdgeKey> = cleaned
-            .creature
-            .synapses
-            .iter()
-            .map(|s| edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type))
-            .collect();
-        for s in &candidate.synapses {
-            if self
-                .frozen
-                .blocks(&s.from_uuid, &s.to_uuid, &s.synapse_type)
-                && !survivors.contains(&edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type))
-            {
-                return Finalised::Refused(format!(
-                    "compaction would remove frozen edge {} -> {}",
-                    s.from_uuid, s.to_uuid
-                ));
-            }
+        if let Some(reason) = self.frozen.breach(self.incumbent, &cleaned.creature, refit) {
+            return Finalised::Refused(format!("compaction {reason}"));
         }
 
         let mut out = cleaned.creature;
@@ -260,6 +274,7 @@ impl<'a> Finaliser<'a> {
 mod tests {
     use super::*;
     use crate::candidates::{CandidateProvenance, CandidateStrategy};
+    use crate::neutral_prune::FrozenTarget;
     use neat_core::{compile_creature, parse_creature_json};
 
     fn syn(from: &str, to: &str, w: &str) -> String {
@@ -647,5 +662,231 @@ mod tests {
             f.summary().as_deref(),
             Some("finalise: 1 compacted, 1 pointless, 1 refused of 4")
         );
+    }
+
+    // Issue #318: the frozen contract.
+
+    const H1_FROZEN: &str =
+        r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY","frozen":true}"#;
+
+    fn contract_text() -> String {
+        let mut s = base_synapses();
+        s.push(r#"{"fromUUID":"input-1","toUUID":"o1","weight":0.5,"frozen":true}"#.to_string());
+        json(&[H1_FROZEN, O1], &s, "")
+    }
+
+    /// Parsed incumbent and its frozen set.
+    fn contract() -> (CreatureExport, FrozenEdges) {
+        let text = contract_text();
+        (
+            parse_creature_json(&text).unwrap(),
+            FrozenEdges::from_creature_json(&text),
+        )
+    }
+
+    /// Assert the candidate is refused with `needle` under the frozen set and
+    /// kept (the control) without it.
+    fn assert_refused_with_control(cand: &CreatureExport, needle: &str) {
+        let (inc, frozen) = contract();
+        match Finaliser::new(&inc, &frozen).finalise(cand) {
+            Finalised::Refused(reason) => assert!(reason.contains(needle), "{reason}"),
+            other => panic!("expected Refused({needle}), got {other:?}"),
+        }
+        let none = no_frozen();
+        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+    }
+
+    fn assert_kept_with_control(cand: &CreatureExport) {
+        let (inc, frozen) = contract();
+        assert_eq!(
+            Finaliser::new(&inc, &frozen).finalise(cand),
+            Finalised::Kept
+        );
+        let none = no_frozen();
+        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+    }
+
+    #[test]
+    fn frozen_neuron_removal_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.neurons.retain(|n| n.uuid != "h1");
+        cand.synapses
+            .retain(|s| s.from_uuid != "h1" && s.to_uuid != "h1");
+        assert_refused_with_control(&cand, "removes frozen neuron h1");
+    }
+
+    #[test]
+    fn frozen_neuron_squash_and_type_changes_are_refused() {
+        let (inc, _) = contract();
+        let mut squash = inc.clone();
+        squash.neurons[0].squash = Some("TANH".to_string());
+        assert_refused_with_control(&squash, "squash");
+        let mut kind = inc.clone();
+        kind.neurons[0].neuron_type = "constant".to_string();
+        assert_refused_with_control(&kind, "type");
+    }
+
+    #[test]
+    fn synapse_added_on_frozen_neuron_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses.push(neat_core::SynapseExport {
+            from_uuid: "input-1".to_string(),
+            to_uuid: "h1".to_string(),
+            weight: 0.5,
+            synapse_type: None,
+        });
+        assert_refused_with_control(&cand, "adds synapse");
+    }
+
+    #[test]
+    fn synapse_retargeted_off_frozen_neuron_is_refused() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[1].from_uuid = "input-0".to_string();
+        assert_refused_with_control(&cand, "removes or retargets");
+    }
+
+    #[test]
+    fn unfrozen_weight_touching_frozen_neuron_is_not_a_frozen_value() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[0].weight = 2.0;
+        cand.synapses[1].weight = -3.0;
+        assert_kept_with_control(&cand);
+    }
+
+    fn weight_target() -> FrozenTarget {
+        FrozenTarget::Weight {
+            from_uuid: "input-1".to_string(),
+            to_uuid: "o1".to_string(),
+            synapse_type: None,
+        }
+    }
+
+    fn bias_target() -> FrozenTarget {
+        FrozenTarget::Bias("h1".to_string())
+    }
+
+    fn refit(target: FrozenTarget, value: f64) -> FrozenRefit {
+        FrozenRefit { target, value }
+    }
+
+    fn refit_outcome(cand: &CreatureExport, r: &FrozenRefit) -> Finalised {
+        let (inc, frozen) = contract();
+        Finaliser::new(&inc, &frozen).finalise_refit(cand, r)
+    }
+
+    fn assert_refit_refused(cand: &CreatureExport, r: &FrozenRefit, needle: &str) {
+        match refit_outcome(cand, r) {
+            Finalised::Refused(reason) => assert!(reason.contains(needle), "{reason}"),
+            other => panic!("expected Refused({needle}), got {other:?}"),
+        }
+    }
+
+    /// Ordinary optimisation carries no refit, so changing any frozen value is
+    /// refused, whatever the value (the reviewed bypass: a generated candidate
+    /// that changes one frozen bias or weight to a finite value).
+    #[test]
+    fn ordinary_candidate_cannot_change_a_frozen_value() {
+        let (inc, _) = contract();
+        let mut weight = inc.clone();
+        weight.synapses[2].weight = 0.75;
+        assert_refused_with_control(&weight, "outside an explicit refit");
+        let mut bias = inc.clone();
+        bias.neurons[0].bias = 0.25;
+        assert_refused_with_control(&bias, "outside an explicit refit");
+        // The same refusal on the batch path production uses.
+        let (inc, frozen) = contract();
+        let mut f = Finaliser::new(&inc, &frozen);
+        assert!(
+            f.finalise_candidates(vec![candidate(weight, "w"), candidate(bias, "b")])
+                .is_empty()
+        );
+        assert_eq!(f.tally().refused, 2);
+    }
+
+    #[test]
+    fn explicit_refit_of_the_named_value_is_scored() {
+        let (inc, _) = contract();
+        let mut weight = inc.clone();
+        weight.synapses[2].weight = 0.75;
+        assert_eq!(
+            refit_outcome(&weight, &refit(weight_target(), 0.75)),
+            Finalised::Kept
+        );
+        let mut bias = inc.clone();
+        bias.neurons[0].bias = 0.25;
+        assert_eq!(
+            refit_outcome(&bias, &refit(bias_target(), 0.25)),
+            Finalised::Kept
+        );
+    }
+
+    #[test]
+    fn refit_must_match_the_requested_target_and_value() {
+        let (inc, _) = contract();
+        let mut weight = inc.clone();
+        weight.synapses[2].weight = 0.75;
+        // Right change, wrong requested value; and right value, other target.
+        assert_refit_refused(&weight, &refit(weight_target(), 0.8), "not the requested");
+        assert_refit_refused(&weight, &refit(bias_target(), 0.75), "not the requested");
+        // An unfrozen or missing target cannot be named.
+        let unfrozen = FrozenTarget::Bias("o1".to_string());
+        assert_refit_refused(&weight, &refit(unfrozen, 0.75), "not frozen");
+    }
+
+    #[test]
+    fn refit_may_not_carry_a_second_change() {
+        let (inc, _) = contract();
+        let mut cand = inc.clone();
+        cand.synapses[2].weight = 0.75;
+        cand.neurons[0].bias = 0.25;
+        assert_refit_refused(&cand, &refit(weight_target(), 0.75), "a refit carries one");
+        // Topology is still guarded under a refit.
+        let mut topo = inc.clone();
+        topo.synapses[2].weight = 0.75;
+        topo.neurons[0].squash = Some("TANH".to_string());
+        assert_refit_refused(&topo, &refit(weight_target(), 0.75), "squash");
+    }
+
+    #[test]
+    fn non_finite_refit_is_refused() {
+        let (inc, _) = contract();
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let mut weight = inc.clone();
+            weight.synapses[2].weight = bad;
+            assert_refit_refused(&weight, &refit(weight_target(), bad), "non-finite");
+            let mut bias = inc.clone();
+            bias.neurons[0].bias = bad;
+            assert_refit_refused(&bias, &refit(bias_target(), bad), "non-finite");
+            // A finite request is not met by a non-finite candidate.
+            assert_refit_refused(&weight, &refit(weight_target(), 0.75), "not the requested");
+        }
+    }
+
+    /// Rejecting one refit leaves another available: each is judged alone.
+    #[test]
+    fn refused_refit_does_not_drop_another() {
+        let (inc, frozen) = contract();
+        let mut a = inc.clone();
+        a.synapses[2].weight = 0.75;
+        let mut both = inc.clone();
+        both.synapses[2].weight = 0.9;
+        both.neurons[0].bias = 0.25;
+        let mut b = inc.clone();
+        b.neurons[0].bias = -0.5;
+        let mut f = Finaliser::new(&inc, &frozen);
+        let outcomes = [
+            f.finalise_refit(&a, &refit(weight_target(), 0.75)),
+            f.finalise_refit(&both, &refit(weight_target(), 0.9)),
+            f.finalise_refit(&b, &refit(bias_target(), -0.5)),
+        ];
+        assert_eq!(outcomes[0], Finalised::Kept);
+        assert!(matches!(outcomes[1], Finalised::Refused(_)));
+        assert_eq!(outcomes[2], Finalised::Kept);
+        assert_eq!(f.tally().refused, 1);
+        assert_eq!(f.tally().kept, 2);
     }
 }

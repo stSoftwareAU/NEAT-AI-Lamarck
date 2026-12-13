@@ -4832,6 +4832,190 @@ mod tests {
         }
     }
 
+    /// Issue #318: the tiny creature with every neuron `"frozen":true` when
+    /// `frozen` is set, and no frozen flag at all otherwise.
+    fn write_tiny_creature(dir: &Path, frozen: bool) -> (PathBuf, PathBuf) {
+        let (creature_path, training) = tiny_setup(dir);
+        let flag = if frozen { r#","frozen":true"# } else { "" };
+        fs::write(
+            &creature_path,
+            format!(
+                r#"{{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {{"type":"hidden","uuid":"h1","bias":0.1,"squash":"IDENTITY"{flag}}},
+                {{"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"{flag}}}
+              ],
+              "synapses":[
+                {{"fromUUID":"input-0","toUUID":"h1","weight":1.0}},
+                {{"fromUUID":"h1","toUUID":"o1","weight":1.0}}
+              ]
+            }}"#
+            ),
+        )
+        .unwrap();
+        (creature_path, training)
+    }
+
+    /// Neuron `(uuid, type, squash)` and synapse `(from, to, type)` keys of a
+    /// written creature, sorted.
+    #[allow(clippy::type_complexity)]
+    fn topology_of(
+        text: &str,
+    ) -> (
+        Vec<(String, String, Option<String>)>,
+        Vec<(String, String, Option<String>)>,
+    ) {
+        let c = parse_creature_json(text).unwrap();
+        let mut neurons: Vec<_> = c
+            .neurons
+            .iter()
+            .map(|n| (n.uuid.clone(), n.neuron_type.clone(), n.squash.clone()))
+            .collect();
+        let mut synapses: Vec<_> = c
+            .synapses
+            .iter()
+            .map(|s| {
+                (
+                    s.from_uuid.clone(),
+                    s.to_uuid.clone(),
+                    s.synapse_type.clone(),
+                )
+            })
+            .collect();
+        neurons.sort();
+        synapses.sort();
+        (neurons, synapses)
+    }
+
+    /// Issue #318: a run that rewards growth still leaves a fully frozen
+    /// creature's neurons and synapses exactly as they were; the control
+    /// without frozen flags does grow.
+    #[test]
+    fn frozen_topology_survives_a_growth_run() {
+        let run = |frozen: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = write_tiny_creature(dir.path(), frozen);
+            let input = fs::read_to_string(&creature_path).unwrap();
+            let config = LamarckConfig {
+                max_experiments: Some(3),
+                timeout: Duration::from_secs(5),
+                candidates: 12,
+                ..base_config(creature_path, training, dir.path().join("out"))
+            };
+            let result = run_optimisation(&config, &GrowthScorer).unwrap();
+            let best = fs::read_to_string(&result.best_path).unwrap();
+            (input, best, result.acceptances)
+        };
+
+        let (input, best, acceptances) = run(false);
+        assert!(acceptances >= 1, "the unfrozen control must accept growth");
+        assert!(
+            topology_of(&best).0.len() > topology_of(&input).0.len(),
+            "the unfrozen control must grow: {best}"
+        );
+
+        let (input, best, _) = run(true);
+        assert_eq!(topology_of(&best), topology_of(&input), "{best}");
+    }
+
+    /// Rewards any candidate that changes the bias of `h1` or the weight of
+    /// `h1 -> o1` (the values `tiny_frozen_setup` freezes), so an unguarded run
+    /// accepts a changed frozen value.
+    struct ValueChangeScorer;
+
+    impl ValueChangeScorer {
+        fn values(path: &Path) -> Vec<f64> {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            parse_creature_json(&text)
+                .map(|c| {
+                    c.neurons
+                        .iter()
+                        .map(|n| n.bias)
+                        .chain(c.synapses.iter().map(|s| s.weight))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+    }
+
+    impl DirectoryScorer for ValueChangeScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &Path,
+            _training_data: &Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<BTreeMap<String, ScoreResult>, crate::scorer::ScorerError> {
+            const BASE_SCORE: f64 = 0.64;
+            let baseline = Self::values(&candidates_dir.join("baseline.json"));
+            let mut map = BTreeMap::new();
+            for entry in fs::read_dir(candidates_dir).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let values = Self::values(&entry.path());
+                let changed = values.len() == baseline.len()
+                    && (values[0] != baseline[0] || values[3] != baseline[3]);
+                let score = if changed {
+                    BASE_SCORE + 1e-3
+                } else {
+                    BASE_SCORE
+                };
+                map.insert(
+                    stem.to_string(),
+                    ScoreResult {
+                        score,
+                        error: 1.0 - score,
+                        complexity_penalty: 0.0,
+                    },
+                );
+            }
+            Ok(map)
+        }
+    }
+
+    /// Issue #318: ordinary optimisation carries no explicit refit, so a run
+    /// that rewards any value change still leaves the frozen bias of `h1` and
+    /// the frozen weight of `h1 -> o1` exactly as the input stored them; the
+    /// control without frozen flags changes them.
+    #[test]
+    fn ordinary_run_leaves_frozen_values_unchanged() {
+        let run = |frozen: bool| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = if frozen {
+                tiny_frozen_setup(dir.path())
+            } else {
+                tiny_setup(dir.path())
+            };
+            let config = LamarckConfig {
+                max_experiments: Some(3),
+                timeout: Duration::from_secs(5),
+                candidates: 12,
+                ..base_config(creature_path, training, dir.path().join("out"))
+            };
+            let result = run_optimisation(&config, &ValueChangeScorer).unwrap();
+            let values = ValueChangeScorer::values(&result.best_path);
+            (result.acceptances, values)
+        };
+
+        // Values are [h1 bias, o1 bias, input->h1 weight, h1->o1 weight].
+        let input = [0.1, 0.0, 1.0, 1.0];
+        let (acceptances, values) = run(false);
+        assert!(
+            acceptances >= 1,
+            "the unfrozen control must accept a change"
+        );
+        assert!(
+            values[0] != input[0] || values[3] != input[3],
+            "the unfrozen control must change a value: {values:?}"
+        );
+
+        let (_, values) = run(true);
+        assert_eq!(values[0], input[0], "frozen bias of h1: {values:?}");
+        assert_eq!(values[3], input[3], "frozen weight of h1 -> o1: {values:?}");
+    }
+
     /// Issue #218: an adaptive run journals the slots it allocated, and the
     /// header records the knobs that drew them — so the A/B arm a journal came
     /// from is identifiable from the journal alone.
