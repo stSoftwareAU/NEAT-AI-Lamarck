@@ -558,6 +558,7 @@ mod tests {
       ]
     }"#;
 
+    #[allow(clippy::needless_update)]
     fn neuron(uuid: &str, neuron_type: &str, bias: f64, squash: &str) -> NeuronExport {
         NeuronExport {
             id: None,
@@ -565,15 +566,18 @@ mod tests {
             uuid: uuid.to_string(),
             bias,
             squash: Some(squash.to_string()),
+            ..Default::default()
         }
     }
 
+    #[allow(clippy::needless_update)]
     fn synapse(from: &str, to: &str, weight: f64) -> SynapseExport {
         SynapseExport {
             from_uuid: from.to_string(),
             to_uuid: to.to_string(),
             weight,
             synapse_type: None,
+            ..Default::default()
         }
     }
 

@@ -728,6 +728,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn synapse_added_on_frozen_neuron_is_refused() {
         let (inc, _) = contract();
         let mut cand = inc.clone();
@@ -736,6 +737,7 @@ mod tests {
             to_uuid: "h1".to_string(),
             weight: 0.5,
             synapse_type: None,
+            ..Default::default()
         });
         assert_refused_with_control(&cand, "adds synapse");
     }

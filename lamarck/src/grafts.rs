@@ -345,6 +345,7 @@ pub fn classify_graft(creature: &CreatureExport, graft: &Graft) -> GraftStatus {
 ///
 /// Returns the assembly failure, or the validation failure prefixed with the
 /// graft id.
+#[allow(clippy::needless_update)]
 pub fn apply_graft(host: &CreatureExport, graft: &Graft) -> Result<CreatureExport, String> {
     for req in &graft.requires {
         if !uuid_exists(host, req) {
@@ -399,6 +400,7 @@ pub fn apply_graft(host: &CreatureExport, graft: &Graft) -> Result<CreatureExpor
                 uuid: neuron.uuid.clone(),
                 bias: neuron.bias,
                 squash: neuron.squash.clone(),
+                ..Default::default()
             },
         );
     }
@@ -426,6 +428,7 @@ pub fn apply_graft(host: &CreatureExport, graft: &Graft) -> Result<CreatureExpor
                 to_uuid: syn.to_uuid.clone(),
                 weight: syn.weight,
                 synapse_type: syn.synapse_type.clone(),
+                ..Default::default()
             },
         );
     }
