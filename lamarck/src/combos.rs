@@ -208,6 +208,7 @@ fn synapse_key(s: &SynapseExport) -> (String, String) {
 ///
 /// Conflicts (two variants changing the same neuron/edge to different values)
 /// return `Err` so that combo is skipped.
+#[allow(clippy::needless_update)]
 pub fn merge_candidate_deltas(
     base: &CreatureExport,
     variants: &[&CreatureExport],
@@ -255,6 +256,7 @@ pub fn merge_candidate_deltas(
                         uuid: vn.uuid.clone(),
                         bias: vn.bias,
                         squash: vn.squash.clone(),
+                        ..Default::default()
                     },
                 );
             }
@@ -297,6 +299,7 @@ pub fn merge_candidate_deltas(
                     to_uuid: vs.to_uuid.clone(),
                     weight: vs.weight,
                     synapse_type: vs.synapse_type.clone(),
+                    ..Default::default()
                 });
             }
         }
@@ -697,6 +700,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn merge_applies_two_independent_edges() {
         let base = tiny();
         let mut a = base.clone();
@@ -705,6 +709,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -712,6 +717,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.02,
             synapse_type: None,
+            ..Default::default()
         });
         let merged = merge_candidate_deltas(&base, &[&a, &b]).unwrap();
         assert!(
@@ -732,6 +738,7 @@ mod tests {
     /// neuron onto the base is a faithful copy, so whatever runtime id the
     /// variant carried survives the merge rather than being dropped.
     #[test]
+    #[allow(clippy::needless_update)]
     fn merge_preserves_the_runtime_id_of_a_copied_neuron() {
         let base = tiny();
         let mut a = base.clone();
@@ -743,6 +750,7 @@ mod tests {
                 uuid: "h-new".into(),
                 bias: 0.25,
                 squash: Some("TANH".into()),
+                ..Default::default()
             },
         );
         a.synapses.push(SynapseExport {
@@ -750,12 +758,14 @@ mod tests {
             to_uuid: "h-new".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         a.synapses.push(SynapseExport {
             from_uuid: "h-new".into(),
             to_uuid: "o1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
 
         let merged = merge_candidate_deltas(&base, &[&a]).unwrap();
@@ -780,6 +790,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn dampen_scales_two_new_edges_into_same_target() {
         let base = tiny();
         let mut a = base.clone();
@@ -788,6 +799,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -795,6 +807,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.08,
             synapse_type: None,
+            ..Default::default()
         });
         let mut merged = merge_candidate_deltas(&base, &[&a, &b]).unwrap();
         let contributors = new_synapse_contributor_counts(&base, &[&a, &b]);
@@ -835,6 +848,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn dampen_leaves_multi_edge_single_member_pack() {
         // One candidate already carries two new edges into the same target
         // (e.g. StructuralAddNeuron). Merging with an unrelated bias tweak must
@@ -846,12 +860,14 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         bridge.synapses.push(SynapseExport {
             from_uuid: "input-1".into(),
             to_uuid: "o1".into(),
             weight: 0.08,
             synapse_type: None,
+            ..Default::default()
         });
         let mut bias_only = base.clone();
         bias_only.neurons[0].bias = 0.1;
@@ -885,6 +901,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn dampen_leaves_new_edges_into_different_targets() {
         let base = tiny();
         let mut a = base.clone();
@@ -893,6 +910,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -900,6 +918,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.02,
             synapse_type: None,
+            ..Default::default()
         });
         let mut merged = merge_candidate_deltas(&base, &[&a, &b]).unwrap();
         let contributors = new_synapse_contributor_counts(&base, &[&a, &b]);
@@ -930,6 +949,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn dampen_ignores_bias_only_stacking_with_one_new_edge() {
         let base = tiny();
         let mut merged = base.clone();
@@ -939,6 +959,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut counts = BTreeMap::new();
         counts.insert("h1".into(), 1usize);
@@ -958,6 +979,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn dampen_ignores_existing_edge_weight_change_when_counting_k() {
         let base = tiny();
         let mut weight_change = base.clone();
@@ -968,6 +990,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut merged = merge_candidate_deltas(&base, &[&weight_change, &add]).unwrap();
         let contributors = new_synapse_contributor_counts(&base, &[&weight_change, &add]);
@@ -1038,6 +1061,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn select_best_prefers_merged_combo() {
         let dir = tempdir().unwrap();
         let base = tiny();
@@ -1047,6 +1071,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -1054,6 +1079,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.02,
             synapse_type: None,
+            ..Default::default()
         });
         let candidates = vec![cand(a), cand(b)];
         let source = dir.path().join("source");
@@ -1136,6 +1162,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn combo_is_finalised_before_it_is_written() {
         let dir = tempdir().unwrap();
         let base = tiny();
@@ -1147,6 +1174,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.02,
             synapse_type: None,
+            ..Default::default()
         });
         let candidates = vec![cand(a), cand(b)];
         let source = dir.path().join("source");
@@ -1181,6 +1209,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn combo_that_collapses_to_the_incumbent_is_not_written() {
         let dir = tempdir().unwrap();
         let base = tiny();
@@ -1190,6 +1219,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.0,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -1197,6 +1227,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.0,
             synapse_type: None,
+            ..Default::default()
         });
         let candidates = vec![cand(a), cand(b)];
         let source = dir.path().join("source");
@@ -1274,6 +1305,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn select_best_writes_dampened_weights_for_stacked_target() {
         let dir = tempdir().unwrap();
         let base = tiny();
@@ -1283,6 +1315,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.06,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -1290,6 +1323,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.08,
             synapse_type: None,
+            ..Default::default()
         });
         let candidates = vec![cand(a), cand(b)];
         let source = dir.path().join("source");
@@ -1407,6 +1441,7 @@ mod tests {
     }
 
     /// Two improving singles plus the promote-call scores that shortlist them.
+    #[allow(clippy::needless_update)]
     fn drift_fixture(
         dir: &Path,
     ) -> (
@@ -1421,6 +1456,7 @@ mod tests {
             to_uuid: "h1".into(),
             weight: 0.05,
             synapse_type: None,
+            ..Default::default()
         });
         let mut b = base.clone();
         b.synapses.push(SynapseExport {
@@ -1428,6 +1464,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.02,
             synapse_type: None,
+            ..Default::default()
         });
         let candidates = vec![cand(a), cand(b)];
         let source = dir.join("source");

@@ -321,6 +321,7 @@ fn percent_change(before: f64, after: f64) -> f64 {
 }
 
 /// A creature of the production shape, with the value spread real weights have.
+#[allow(clippy::needless_update)]
 fn production_shaped_creature() -> CreatureExport {
     let mut neurons = Vec::with_capacity(PROD_HIDDEN + 1);
     for i in 0..PROD_HIDDEN {
@@ -330,6 +331,7 @@ fn production_shaped_creature() -> CreatureExport {
             uuid: format!("neuron-{i:07}"),
             bias: pseudo_weight(i as u64),
             squash: Some(if i % 3 == 0 { "TANH" } else { "IDENTITY" }.into()),
+            ..Default::default()
         });
     }
     neurons.push(NeuronExport {
@@ -338,6 +340,7 @@ fn production_shaped_creature() -> CreatureExport {
         uuid: "output-0".into(),
         bias: 0.0,
         squash: Some("IDENTITY".into()),
+        ..Default::default()
     });
 
     let mut synapses = Vec::with_capacity(PROD_SYNAPSES);
@@ -355,6 +358,7 @@ fn production_shaped_creature() -> CreatureExport {
             to_uuid: format!("neuron-{to:07}"),
             weight: pseudo_weight(i as u64 + 1),
             synapse_type: None,
+            ..Default::default()
         });
     }
     for i in 0..PROD_HIDDEN {
@@ -363,6 +367,7 @@ fn production_shaped_creature() -> CreatureExport {
             to_uuid: "output-0".into(),
             weight: pseudo_weight(i as u64 + 99),
             synapse_type: None,
+            ..Default::default()
         });
     }
 

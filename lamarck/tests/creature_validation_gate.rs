@@ -212,6 +212,7 @@ fn validation_failure_names_reason_message_and_index() {
 }
 
 #[test]
+#[allow(clippy::needless_update)]
 fn chosen_options_reject_a_recursive_edge() {
     // `forward_only: true` is the deliberate choice — prove it bites rather
     // than asserting on the constant's fields.
@@ -222,12 +223,14 @@ fn chosen_options_reject_a_recursive_edge() {
         to_uuid: "h1".into(),
         weight: 1.0,
         synapse_type: None,
+        ..Default::default()
     });
     creature.synapses.push(neat_core::SynapseExport {
         from_uuid: "h1".into(),
         to_uuid: "o1".into(),
         weight: 1.0,
         synapse_type: None,
+        ..Default::default()
     });
     // `o1` (index 3) feeding `h1` (index 2) is a backward edge.
     creature.synapses.push(neat_core::SynapseExport {
@@ -235,6 +238,7 @@ fn chosen_options_reject_a_recursive_edge() {
         to_uuid: "h1".into(),
         weight: 0.1,
         synapse_type: None,
+        ..Default::default()
     });
 
     let err = validate_creature(&creature, "options").expect_err("recursion must be refused");

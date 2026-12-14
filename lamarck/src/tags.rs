@@ -762,6 +762,7 @@ mod tests {
     /// Issue #187: neurons Lamarck grows carry their own origin tag, and only
     /// those — the neurons that were already there are not restamped.
     #[test]
+    #[allow(clippy::needless_update)]
     fn stamp_new_neurons_tags_only_the_neurons_lamarck_added() {
         let previous = parse_creature_json(NEURON_TAGGED).unwrap();
         let mut current = previous.clone();
@@ -773,6 +774,7 @@ mod tests {
                 uuid: "h-new".into(),
                 bias: 0.0,
                 squash: Some("TANH".into()),
+                ..Default::default()
             },
         );
         let mut meta = CreatureMeta::from_creature_json(NEURON_TAGGED);
@@ -806,6 +808,7 @@ mod tests {
     /// Issue #187: a second accept re-stamps the same neuron rather than
     /// stacking duplicate `lamarck` tags on it.
     #[test]
+    #[allow(clippy::needless_update)]
     fn stamp_new_neurons_upserts_its_own_tag() {
         let previous = parse_creature_json(NEURON_TAGGED).unwrap();
         let mut current = previous.clone();
@@ -815,6 +818,7 @@ mod tests {
             uuid: "h-new".into(),
             bias: 0.0,
             squash: None,
+            ..Default::default()
         });
         let mut meta = CreatureMeta::from_creature_json(NEURON_TAGGED);
         for experiment in [7, 9] {
@@ -835,6 +839,7 @@ mod tests {
 
     /// Issue #187: the grown neuron's origin tag reaches the written document.
     #[test]
+    #[allow(clippy::needless_update)]
     fn serialize_writes_the_origin_tag_of_a_grown_neuron() {
         let previous = parse_creature_json(NEURON_TAGGED).unwrap();
         let mut current = previous.clone();
@@ -846,6 +851,7 @@ mod tests {
                 uuid: "h-new".into(),
                 bias: 0.25,
                 squash: Some("TANH".into()),
+                ..Default::default()
             },
         );
         current.synapses.push(neat_core::SynapseExport {
@@ -853,12 +859,14 @@ mod tests {
             to_uuid: "h-new".into(),
             weight: 1.0,
             synapse_type: None,
+            ..Default::default()
         });
         current.synapses.push(neat_core::SynapseExport {
             from_uuid: "h-new".into(),
             to_uuid: "o1".into(),
             weight: 1.0,
             synapse_type: None,
+            ..Default::default()
         });
         let mut meta = CreatureMeta::from_creature_json(NEURON_TAGGED);
         meta.stamp_new_neurons(

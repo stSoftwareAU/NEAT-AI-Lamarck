@@ -907,6 +907,7 @@ pub fn insert_synapse_ordered(creature: &mut CreatureExport, synapse: SynapseExp
 ///
 /// The edge lands in canonical `(from, to)` order — see
 /// [`insert_synapse_ordered`].
+#[allow(clippy::needless_update)]
 pub fn add_synapse(
     creature: &mut CreatureExport,
     from_uuid: String,
@@ -920,6 +921,7 @@ pub fn add_synapse(
             to_uuid: focus_uuid.to_string(),
             weight,
             synapse_type: None,
+            ..Default::default()
         },
     );
 }
@@ -948,6 +950,7 @@ pub struct NeuronBridgeSpec<'a> {
 /// forward-only ordering, when the focus cannot host a hidden predecessor, or
 /// when the rewired creature fails `neat_core::creature_validate` — the last
 /// case rolls the insert back and reports the violated rule (issue #192).
+#[allow(clippy::needless_update)]
 pub fn add_neuron_bridge(
     creature: &mut CreatureExport,
     spec: NeuronBridgeSpec<'_>,
@@ -978,6 +981,7 @@ pub fn add_neuron_bridge(
             uuid: new_uuid.clone(),
             bias,
             squash: Some(squash.to_string()),
+            ..Default::default()
         },
     );
 
@@ -999,6 +1003,7 @@ pub fn add_neuron_bridge(
             to_uuid: new_uuid.clone(),
             weight: w_in,
             synapse_type: None,
+            ..Default::default()
         },
     );
     insert_synapse_ordered(
@@ -1008,6 +1013,7 @@ pub fn add_neuron_bridge(
             to_uuid: focus_uuid.to_string(),
             weight: w_out,
             synapse_type: None,
+            ..Default::default()
         },
     );
 

@@ -531,6 +531,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_update)]
     fn structural_and_multi_scalar_changes_have_no_mirror() {
         let incumbent = parse_creature_json(TINY).unwrap();
 
@@ -540,6 +541,7 @@ mod tests {
             to_uuid: "o1".into(),
             weight: 0.2,
             synapse_type: None,
+            ..Default::default()
         });
         assert!(signed_perturbation(&incumbent, &grown).is_none());
 
