@@ -6566,6 +6566,23 @@ mod tests {
         assert!(crate::condition_quantise::condition_on_grid(
             &best, "h", factor
         ));
+
+        // Reload the written creature as a later run would and write it back:
+        // the tag and the on-grid condition both survive the round trip.
+        let reloaded_text = serialize_creature_with_meta(&best, &tags).unwrap();
+        let reloaded = parse_creature_json(&reloaded_text).unwrap();
+        let reloaded_tag = CreatureMeta::from_creature_json(&reloaded_text)
+            .neuron_tags
+            .get("h")
+            .and_then(|t| {
+                t.iter()
+                    .find(|t| t.name == crate::condition_quantise::QUANTISE_TAG)
+            })
+            .map(|t| t.value.clone());
+        assert_eq!(reloaded_tag.as_deref(), Some(tag.as_str()));
+        assert!(crate::condition_quantise::condition_on_grid(
+            &reloaded, "h", factor
+        ));
     }
 
     /// Issue #71: an unseeded run must draw, log and record an effective seed.
