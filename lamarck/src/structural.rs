@@ -858,7 +858,10 @@ fn compiled_index_map(creature: &CreatureExport) -> std::collections::HashMap<&s
         .collect()
 }
 
-/// Sort key for a synapse: the compiled `(from, to)` index pair.
+/// Sort key for a synapse: the compiled `(from, to, role)` triple.
+///
+/// The role is the parsed synapse type; an untyped synapse is `Standard`, so a
+/// creature without typed synapses orders exactly as the `(from, to)` pair did.
 ///
 /// An endpoint the creature does not carry sorts last (`usize::MAX`) so the
 /// insert stays total; the output gate then rejects the dangling edge loudly
@@ -868,7 +871,8 @@ fn synapse_sort_key(
     indices: &std::collections::HashMap<&str, usize>,
     from_uuid: &str,
     to_uuid: &str,
-) -> (usize, usize) {
+    synapse_type: Option<&str>,
+) -> (usize, usize, neat_core::SynapseType) {
     let resolve = |uuid: &str| {
         if let Some(i) = uuid
             .strip_prefix("input-")
@@ -881,11 +885,12 @@ fn synapse_sort_key(
     (
         resolve(from_uuid).unwrap_or(usize::MAX),
         resolve(to_uuid).unwrap_or(usize::MAX),
+        neat_core::parse_synapse_type(synapse_type),
     )
 }
 
 /// Insert `synapse` at the position that keeps `creature.synapses` sorted by
-/// the compiled `(from, to)` index pair.
+/// the compiled `(from, to, role)` triple.
 ///
 /// `neat_core::creature_validate` rule 25 requires that order, so appending a
 /// new edge at the end of the list produces a creature the shared validator
@@ -894,25 +899,54 @@ fn synapse_sort_key(
 /// already present — so an ordered insert is enough to hold the invariant.
 pub fn insert_synapse_ordered(creature: &mut CreatureExport, synapse: SynapseExport) {
     let indices = compiled_index_map(creature);
-    let key = synapse_sort_key(creature, &indices, &synapse.from_uuid, &synapse.to_uuid);
+    let key = synapse_sort_key(
+        creature,
+        &indices,
+        &synapse.from_uuid,
+        &synapse.to_uuid,
+        synapse.synapse_type.as_deref(),
+    );
     let at = creature
         .synapses
         .iter()
-        .position(|s| synapse_sort_key(creature, &indices, &s.from_uuid, &s.to_uuid) > key)
+        .position(|s| {
+            synapse_sort_key(
+                creature,
+                &indices,
+                &s.from_uuid,
+                &s.to_uuid,
+                s.synapse_type.as_deref(),
+            ) > key
+        })
         .unwrap_or(creature.synapses.len());
     creature.synapses.insert(at, synapse);
 }
 
 /// Add a direct synapse `from -> focus` with the given weight.
 ///
-/// The edge lands in canonical `(from, to)` order — see
-/// [`insert_synapse_ordered`].
-#[allow(clippy::needless_update)]
+/// The edge is untyped (a standard synapse) and lands in canonical
+/// `(from, to, role)` order — see [`insert_synapse_ordered`].
 pub fn add_synapse(
     creature: &mut CreatureExport,
     from_uuid: String,
     focus_uuid: &str,
     weight: f64,
+) {
+    add_typed_synapse(creature, from_uuid, focus_uuid, weight, None);
+}
+
+/// Add a direct synapse `from -> focus` with the given weight and role.
+///
+/// `Some("condition")` writes an IF condition term; `None` is a standard
+/// synapse. The edge lands in canonical `(from, to, role)` order — see
+/// [`insert_synapse_ordered`].
+#[allow(clippy::needless_update)]
+pub fn add_typed_synapse(
+    creature: &mut CreatureExport,
+    from_uuid: String,
+    focus_uuid: &str,
+    weight: f64,
+    synapse_type: Option<&str>,
 ) {
     insert_synapse_ordered(
         creature,
@@ -920,7 +954,7 @@ pub fn add_synapse(
             from_uuid,
             to_uuid: focus_uuid.to_string(),
             weight,
-            synapse_type: None,
+            synapse_type: synapse_type.map(str::to_string),
             ..Default::default()
         },
     );
@@ -1821,5 +1855,55 @@ mod tests {
         for p in &a {
             assert!(p.inputs[0] >= -0.5 - 1e-5 && p.inputs[0] <= 0.5 + 1e-5);
         }
+    }
+
+    /// An IF hidden `h` whose `input-0 -> h` edge is a `negative` term.
+    const IF_NEGATIVE_FIRST: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 2,
+      "output": 1,
+      "neurons": [
+        {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"negative"},
+        {"fromUUID":"input-1","toUUID":"h","weight":1.0,"type":"condition"},
+        {"fromUUID":"input-1","toUUID":"h","weight":1.0,"type":"positive"},
+        {"fromUUID":"h","toUUID":"o1","weight":1.0}
+      ]
+    }"#;
+
+    #[test]
+    fn a_typed_condition_synapse_sorts_before_a_negative_one_and_validates() {
+        let mut creature = parse_creature_json(IF_NEGATIVE_FIRST).unwrap();
+        add_typed_synapse(
+            &mut creature,
+            "input-0".into(),
+            "h",
+            0.25,
+            Some("condition"),
+        );
+        let added = &creature.synapses[0];
+        assert_eq!(added.from_uuid, "input-0");
+        assert_eq!(added.synapse_type.as_deref(), Some("condition"));
+        assert_eq!(
+            creature.synapses[1].synapse_type.as_deref(),
+            Some("negative")
+        );
+        crate::validate::validate_creature(&creature, "test").expect("must validate");
+    }
+
+    #[test]
+    fn add_synapse_writes_an_untyped_synapse() {
+        let mut creature = parse_creature_json(TINY).unwrap();
+        add_synapse(&mut creature, "input-1".into(), "h1", 0.5);
+        let added = creature
+            .synapses
+            .iter()
+            .find(|s| s.from_uuid == "input-1")
+            .unwrap();
+        assert_eq!(added.synapse_type, None);
     }
 }

@@ -5,7 +5,9 @@
 //! grafts are replayed onto the current fittest: score each singly, then score
 //! combinations of the helpful ones in one parallel batch (up to 50 creatures).
 //! Neuron UUIDs are the identity: evolved weights/bias/squash still count as
-//! present. Inapplicable grafts are dropped immediately.
+//! present. A synapse-only graft is identified by its `from -> to` pair and, for
+//! a role-bearing synapse such as an IF condition term, its role. Inapplicable
+//! grafts are dropped immediately.
 
 use crate::combos::{
     dampen_stacked_new_synapses, format_dampen_report, new_synapse_contributor_counts,
@@ -105,7 +107,8 @@ impl GraftStats {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Graft {
-    /// Stable graft id (`neuron:<uuid>` or `edge:<from>-><to>`).
+    /// Stable graft id (`neuron:<uuid>`, `edge:<from>-><to>` or
+    /// `edge:<from>-><to>[<role>]` for a synapse carrying a role).
     pub id: String,
     /// Structural kind.
     pub kind: GraftKind,
@@ -293,14 +296,33 @@ pub fn uuid_exists(creature: &CreatureExport, uuid: &str) -> bool {
     creature.neurons.iter().any(|n| n.uuid == uuid)
 }
 
-fn edge_exists(creature: &CreatureExport, from: &str, to: &str) -> bool {
-    creature
-        .synapses
-        .iter()
-        .any(|s| s.from_uuid == from && s.to_uuid == to)
+/// Whether the host already has a `from -> to` synapse for a graft synapse.
+///
+/// `synapse_type: None` is role-blind: any synapse from `from` to `to` counts,
+/// whatever its role, so stores written before roles were tracked behave
+/// exactly as they did. `Some(role)` requires a synapse with that same role, so
+/// a condition-term graft is not present merely because an untyped edge joins
+/// the same two neurons.
+fn edge_exists(
+    creature: &CreatureExport,
+    from: &str,
+    to: &str,
+    synapse_type: Option<&str>,
+) -> bool {
+    creature.synapses.iter().any(|s| {
+        s.from_uuid == from
+            && s.to_uuid == to
+            && match synapse_type {
+                None => true,
+                Some(role) => s.synapse_type.as_deref() == Some(role),
+            }
+    })
 }
 
 /// True when the graft's identity is already on the host (params may differ).
+///
+/// A synapse-only graft is present when each of its edges exists; an edge with
+/// a role needs a synapse of that role, while an untyped edge matches any role.
 pub fn is_present(creature: &CreatureExport, graft: &Graft) -> bool {
     if !graft.neurons.is_empty() {
         return graft
@@ -310,10 +332,14 @@ pub fn is_present(creature: &CreatureExport, graft: &Graft) -> bool {
     }
     // Synapse-only: edge presence (weight may have evolved).
     !graft.synapses.is_empty()
-        && graft
-            .synapses
-            .iter()
-            .all(|s| edge_exists(creature, &s.from_uuid, &s.to_uuid))
+        && graft.synapses.iter().all(|s| {
+            edge_exists(
+                creature,
+                &s.from_uuid,
+                &s.to_uuid,
+                s.synapse_type.as_deref(),
+            )
+        })
 }
 
 /// Classify a graft against the host.
@@ -406,7 +432,12 @@ pub fn apply_graft(host: &CreatureExport, graft: &Graft) -> Result<CreatureExpor
     }
 
     for syn in &graft.synapses {
-        if edge_exists(&out, &syn.from_uuid, &syn.to_uuid) {
+        if edge_exists(
+            &out,
+            &syn.from_uuid,
+            &syn.to_uuid,
+            syn.synapse_type.as_deref(),
+        ) {
             continue;
         }
         if !uuid_exists(&out, &syn.from_uuid) || !uuid_exists(&out, &syn.to_uuid) {
@@ -470,15 +501,29 @@ pub fn extract_structural_graft(before: &CreatureExport, after: &CreatureExport)
         })
         .collect();
 
-    let before_edges: BTreeSet<(&str, &str)> = before
+    // Keyed by role too: a condition term added beside an existing edge of
+    // another role between the same two neurons is a new synapse.
+    let before_edges: BTreeSet<(&str, &str, Option<&str>)> = before
         .synapses
         .iter()
-        .map(|s| (s.from_uuid.as_str(), s.to_uuid.as_str()))
+        .map(|s| {
+            (
+                s.from_uuid.as_str(),
+                s.to_uuid.as_str(),
+                s.synapse_type.as_deref(),
+            )
+        })
         .collect();
     let new_synapses: Vec<GraftSynapse> = after
         .synapses
         .iter()
-        .filter(|s| !before_edges.contains(&(s.from_uuid.as_str(), s.to_uuid.as_str())))
+        .filter(|s| {
+            !before_edges.contains(&(
+                s.from_uuid.as_str(),
+                s.to_uuid.as_str(),
+                s.synapse_type.as_deref(),
+            ))
+        })
         .map(|s| GraftSynapse {
             from_uuid: s.from_uuid.clone(),
             to_uuid: s.to_uuid.clone(),
@@ -511,7 +556,10 @@ pub fn extract_structural_graft(before: &CreatureExport, after: &CreatureExport)
         format!("neuron:{}", n.uuid)
     } else {
         let s = new_synapses.first()?;
-        format!("edge:{}->{}", s.from_uuid, s.to_uuid)
+        match s.synapse_type.as_deref() {
+            None => format!("edge:{}->{}", s.from_uuid, s.to_uuid),
+            Some(role) => format!("edge:{}->{}[{role}]", s.from_uuid, s.to_uuid),
+        }
     };
 
     Some(Graft {
@@ -1287,6 +1335,179 @@ mod tests {
         )
         .unwrap();
         (result, calls)
+    }
+
+    fn if_creature() -> CreatureExport {
+        parse_creature_json(
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":3,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+                {"type":"output","uuid":"o","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h","weight":0.5,"type":"condition"},
+                {"fromUUID":"input-1","toUUID":"h","weight":0.4},
+                {"fromUUID":"input-2","toUUID":"h","weight":0.3,"type":"negative"},
+                {"fromUUID":"h","toUUID":"o","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn pair_count(c: &CreatureExport, from: &str, to: &str) -> usize {
+        c.synapses
+            .iter()
+            .filter(|s| s.from_uuid == from && s.to_uuid == to)
+            .count()
+    }
+
+    fn with_condition_input_1_to_h(before: &CreatureExport) -> CreatureExport {
+        let mut after = before.clone();
+        insert_synapse_ordered(
+            &mut after,
+            SynapseExport {
+                from_uuid: "input-1".into(),
+                to_uuid: "h".into(),
+                weight: 0.25,
+                synapse_type: Some("condition".into()),
+                ..Default::default()
+            },
+        );
+        after
+    }
+
+    #[test]
+    fn a_condition_term_graft_carries_its_role_and_id() {
+        let before = if_creature();
+        let after = with_condition_input_1_to_h(&before);
+        let mut store = GraftStore::new();
+        let id = record_structural_acceptance(&mut store, &before, &after);
+        assert_eq!(id.as_deref(), Some("edge:input-1->h[condition]"));
+        let graft = store.get("edge:input-1->h[condition]").expect("graft");
+        assert_eq!(graft.synapses.len(), 1);
+        assert_eq!(graft.synapses[0].synapse_type.as_deref(), Some("condition"));
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("grafts.json");
+        store.save(&path).unwrap();
+        let loaded = GraftStore::load(&path).unwrap();
+        let g = loaded.get("edge:input-1->h[condition]").expect("loaded");
+        assert_eq!(g.synapses[0].synapse_type.as_deref(), Some("condition"));
+        assert_eq!(g.id, graft.id);
+    }
+
+    #[test]
+    fn an_untyped_edge_does_not_make_a_condition_graft_present() {
+        let before = if_creature();
+        let after = with_condition_input_1_to_h(&before);
+        let graft = extract_structural_graft(&before, &after).expect("graft");
+
+        assert!(!is_present(&before, &graft));
+        assert_ne!(classify_graft(&before, &graft), GraftStatus::Present);
+        assert_eq!(classify_graft(&before, &graft), GraftStatus::Applicable);
+
+        let applied = apply_graft(&before, &graft).unwrap();
+        assert_eq!(pair_count(&applied, "input-1", "h"), 2);
+        assert!(
+            applied
+                .synapses
+                .iter()
+                .any(|s| s.from_uuid == "input-1" && s.to_uuid == "h" && s.synapse_type.is_none())
+        );
+        assert!(applied.synapses.iter().any(|s| s.from_uuid == "input-1"
+            && s.to_uuid == "h"
+            && s.synapse_type.as_deref() == Some("condition")));
+        assert_eq!(classify_graft(&applied, &graft), GraftStatus::Present);
+        let again = apply_graft(&applied, &graft).unwrap();
+        assert_eq!(again.synapses.len(), applied.synapses.len());
+    }
+
+    #[test]
+    fn an_untyped_graft_id_and_presence_are_unchanged() {
+        let mut before = if_creature();
+        before
+            .synapses
+            .retain(|s| !(s.from_uuid == "input-1" && s.to_uuid == "h"));
+        let mut after = before.clone();
+        insert_synapse_ordered(
+            &mut after,
+            SynapseExport {
+                from_uuid: "input-1".into(),
+                to_uuid: "h".into(),
+                weight: 0.4,
+                ..Default::default()
+            },
+        );
+        let graft = extract_structural_graft(&before, &after).expect("graft");
+        assert_eq!(graft.id, "edge:input-1->h");
+        assert_eq!(graft.synapses[0].synapse_type, None);
+
+        // Role-blind for untyped grafts: a condition edge alone satisfies it.
+        let only_condition = with_condition_input_1_to_h(&before);
+        assert!(is_present(&only_condition, &graft));
+        assert_eq!(
+            classify_graft(&only_condition, &graft),
+            GraftStatus::Present
+        );
+    }
+
+    #[test]
+    fn a_pre_change_store_file_loads_and_replays_unchanged() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("grafts.json");
+        let text = r#"{
+  "version": 1,
+  "grafts": [
+    {
+      "id": "edge:input-1->h1",
+      "kind": "add_synapse",
+      "neurons": [],
+      "synapses": [
+        {
+          "fromUuid": "input-1",
+          "toUuid": "h1",
+          "weight": 0.05
+        }
+      ],
+      "requires": [
+        "h1",
+        "input-1"
+      ],
+      "stats": {
+        "helpful": 0,
+        "harmful": 0,
+        "createdUnix": 1700000000,
+        "updatedUnix": 1700000000
+      }
+    }
+  ]
+}"#;
+        fs::write(&path, text).unwrap();
+        let store = GraftStore::load(&path).unwrap();
+        assert_eq!(store.version, 1);
+        assert_eq!(store.grafts.len(), 1);
+        assert_eq!(store.grafts[0].id, "edge:input-1->h1");
+        assert_eq!(store.grafts[0].synapses[0].synapse_type, None);
+
+        let host = tiny_creature();
+        let (result, _) = replay_with(
+            dir.path(),
+            &host,
+            store,
+            &crate::neutral_prune::FrozenEdges::default(),
+        );
+        assert_eq!(result.grafts_applied, 1);
+        let edge = result
+            .creature
+            .synapses
+            .iter()
+            .find(|s| s.from_uuid == "input-1" && s.to_uuid == "h1")
+            .expect("edge replayed");
+        assert_eq!(edge.synapse_type, None);
+        assert!((edge.weight - 0.05).abs() < 1e-12);
+        assert!(result.store.get("edge:input-1->h1").is_some());
     }
 
     #[test]

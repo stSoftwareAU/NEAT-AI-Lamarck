@@ -14,7 +14,10 @@
 //! weight) changes only in an explicit caller-supplied refit
 //! ([`Finaliser::finalise_refit`]): one finite value on the target the caller
 //! named. Ordinary candidates carry no refit, so they never change a frozen
-//! value. The rule is owned by `FrozenEdges::breach`.
+//! value. The rule is owned by `FrozenEdges::breach`. Core is handed the
+//! candidate with its `frozen` marks cleared (since neat-core #964 it would
+//! otherwise return a frozen-marked creature whole, redundant zeros and all),
+//! and the marks are copied back onto what survives compaction.
 //!
 //! A zero edge the incumbent carries only trips compaction when core keeps it
 //! there on purpose (a *required* zero): whether it stays required depends on
@@ -30,9 +33,9 @@
 //! Near-zero weights that are not exactly `±0.0` are not this module's concern:
 //! score-gated near-zero pruning belongs to neat-core #895.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use neat_core::{CreatureExport, cleanup_creature, prune_zero_weight_synapses};
+use neat_core::{CleanupOutcome, CreatureExport, ZeroWeightPrune};
 
 use crate::candidates::{Candidate, candidate_fingerprint};
 use crate::condition_quantise::{IncumbentConditions, QuantisePolicy, quantise_against};
@@ -90,6 +93,78 @@ pub struct Finaliser<'a> {
 
 fn edge_key(from: &str, to: &str, synapse_type: &Option<String>) -> EdgeKey {
     (from.to_string(), to.to_string(), synapse_type.clone())
+}
+
+/// `creature` with every `frozen` mark cleared, or `None` when it carries none.
+fn without_frozen_marks(creature: &CreatureExport) -> Option<CreatureExport> {
+    if !creature.neurons.iter().any(|n| n.frozen.is_some())
+        && !creature.synapses.iter().any(|s| s.frozen.is_some())
+    {
+        return None;
+    }
+    let mut out = creature.clone();
+    for n in &mut out.neurons {
+        n.frozen = None;
+    }
+    for s in &mut out.synapses {
+        s.frozen = None;
+    }
+    Some(out)
+}
+
+/// neat-core's zero-weight pruning, blind to `frozen` marks.
+///
+/// Since neat-core #964 core returns a frozen-marked creature whole when a
+/// prune would break its frozen topology, which would send a redundant
+/// exact-zero synapse to the scorer. The frozen contract is Lamarck's to
+/// enforce here (`FrozenEdges::breach`, after compaction), so core prunes as it
+/// did before #964 and the finaliser judges the result.
+fn prune_zero_weight_synapses(creature: &CreatureExport) -> ZeroWeightPrune {
+    match without_frozen_marks(creature) {
+        Some(unmarked) => neat_core::prune_zero_weight_synapses(&unmarked),
+        None => neat_core::prune_zero_weight_synapses(creature),
+    }
+}
+
+/// neat-core's cleanup, blind to `frozen` marks for the same reason as
+/// [`prune_zero_weight_synapses`].
+fn cleanup_creature(creature: &CreatureExport) -> Result<CleanupOutcome, neat_core::CleanupError> {
+    match without_frozen_marks(creature) {
+        Some(unmarked) => neat_core::cleanup_creature(&unmarked),
+        None => neat_core::cleanup_creature(creature),
+    }
+}
+
+/// Copy `source`'s `frozen` marks onto the structure of `target` that survived
+/// compaction (neurons by UUID, synapses by `fromUUID`, `toUUID`, `type`), so
+/// a compacted creature keeps the marks it was given.
+fn restore_frozen_marks(source: &CreatureExport, target: &mut CreatureExport) {
+    let neurons: HashMap<&str, bool> = source
+        .neurons
+        .iter()
+        .filter_map(|n| n.frozen.map(|f| (n.uuid.as_str(), f)))
+        .collect();
+    let synapses: HashMap<EdgeKey, bool> = source
+        .synapses
+        .iter()
+        .filter_map(|s| {
+            s.frozen
+                .map(|f| (edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type), f))
+        })
+        .collect();
+    if neurons.is_empty() && synapses.is_empty() {
+        return;
+    }
+    for n in &mut target.neurons {
+        if let Some(&f) = neurons.get(n.uuid.as_str()) {
+            n.frozen = Some(f);
+        }
+    }
+    for s in &mut target.synapses {
+        if let Some(&f) = synapses.get(&edge_key(&s.from_uuid, &s.to_uuid, &s.synapse_type)) {
+            s.frozen = Some(f);
+        }
+    }
 }
 
 impl<'a> Finaliser<'a> {
@@ -199,7 +274,7 @@ impl<'a> Finaliser<'a> {
             return self.settle_uncompacted(candidate, was_quantised);
         }
 
-        let cleaned = match cleanup_creature(&pruned.creature) {
+        let mut cleaned = match cleanup_creature(&pruned.creature) {
             Ok(outcome) => outcome,
             Err(e) => {
                 return Finalised::Refused(format!(
@@ -207,6 +282,7 @@ impl<'a> Finaliser<'a> {
                 ));
             }
         };
+        restore_frozen_marks(candidate, &mut cleaned.creature);
 
         if let Some(reason) = self.frozen.breach(self.incumbent, &cleaned.creature, refit) {
             return Finalised::Refused(format!("compaction {reason}"));
@@ -642,11 +718,11 @@ mod tests {
 
     #[test]
     fn zero_edge_into_aggregate_is_kept() {
-        let mean = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MINIMUM"}"#;
-        let inc = parse_creature_json(&json(&[mean, O1], &base_synapses(), "")).unwrap();
+        let max = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MAXIMUM"}"#;
+        let inc = parse_creature_json(&json(&[max, O1], &base_synapses(), "")).unwrap();
         let mut s = base_synapses();
         s.push(syn("input-1", "h1", "0.0"));
-        let cand = parse_creature_json(&json(&[mean, O1], &s, "")).unwrap();
+        let cand = parse_creature_json(&json(&[max, O1], &s, "")).unwrap();
         let frozen = no_frozen();
         let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&cand), Finalised::Kept);
@@ -678,9 +754,8 @@ mod tests {
         json(&[H1, O1], &s, "")
     }
 
-    /// The frozen candidate of [`frozen_incumbent_json`]: a scored edit plus a
-    /// new zero edge that compaction would drop.
-    fn frozen_edge_candidate(inc: &CreatureExport) -> CreatureExport {
+    /// Frozen incumbent plus an edit that leaves a redundant zero edge to compact.
+    fn frozen_candidate(inc: &CreatureExport) -> CreatureExport {
         let mut c = inc.clone();
         c.synapses[1].weight = 1.5;
         c.synapses.push(neat_core::SynapseExport {
@@ -692,25 +767,16 @@ mod tests {
         c
     }
 
-    /// Clear the `frozen` flags `neat-core` reads off a parsed creature, so a
-    /// test can exercise Lamarck's own [`FrozenEdges`] guard on its own.
-    /// `neat-core` 0.44 refuses a rewrite that breaks a creature's frozen
-    /// topology itself, which would otherwise answer before the guard runs.
-    fn without_core_frozen_flags(mut c: CreatureExport) -> CreatureExport {
-        for n in &mut c.neurons {
-            n.frozen = None;
-        }
-        for s in &mut c.synapses {
-            s.frozen = None;
-        }
-        c
-    }
-
     #[test]
     fn frozen_edge_guard_refuses_and_control_compacts() {
         let text = frozen_incumbent_json();
-        let inc = without_core_frozen_flags(parse_creature_json(&text).unwrap());
-        let cand = frozen_edge_candidate(&inc);
+        let inc = parse_creature_json(&text).unwrap();
+        // The candidate is a clone of the incumbent, so it carries the frozen
+        // marks neat-core v0.44.1 now parses (core #964). The finaliser still
+        // prunes it (the control below), and Lamarck's own `FrozenEdges` guard
+        // is what refuses.
+        let cand = frozen_candidate(&inc);
+        assert!(cand.synapses.iter().any(|s| s.is_frozen()));
         let frozen = FrozenEdges::from_creature_json(&text);
         let mut f = Finaliser::new(&inc, &frozen, policy());
         match f.finalise(&cand) {
@@ -719,20 +785,29 @@ mod tests {
         }
         let none = no_frozen();
         let mut f = Finaliser::new(&inc, &none, policy());
-        assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
+        match f.finalise(&cand) {
+            Finalised::Compacted(out) => assert_eq!(weight(&out, "input-1", "o1"), None),
+            other => panic!("expected Compacted, got {other:?}"),
+        }
     }
 
     #[test]
-    fn core_frozen_topology_gate_leaves_the_candidate_uncompacted() {
-        // With the `frozen` flags `neat-core` reads intact, core declines to
-        // compact the creature at all, so the zero edge stays and the
-        // candidate is kept as it came.
-        let text = frozen_incumbent_json();
-        let inc = parse_creature_json(&text).unwrap();
-        let cand = frozen_edge_candidate(&inc);
-        let frozen = FrozenEdges::from_creature_json(&text);
-        let mut f = Finaliser::new(&inc, &frozen, policy());
-        assert_eq!(f.finalise(&cand), Finalised::Kept);
+    fn compaction_keeps_frozen_marks_on_surviving_structure() {
+        let mut s = base_synapses();
+        s.push(syn("input-1", "o1", "0.0"));
+        let inc = parse_creature_json(&json(&[H1_FROZEN, O1], &base_synapses(), "")).unwrap();
+        let mut cand = parse_creature_json(&json(&[H1_FROZEN, O1], &s, "")).unwrap();
+        cand.synapses[1].weight = 1.5;
+        let none = no_frozen();
+        let mut f = Finaliser::new(&inc, &none, policy());
+        match f.finalise(&cand) {
+            Finalised::Compacted(out) => {
+                assert_eq!(weight(&out, "input-1", "o1"), None);
+                let h = out.neurons.iter().find(|n| n.uuid == "h1").unwrap();
+                assert!(h.is_frozen());
+            }
+            other => panic!("expected Compacted, got {other:?}"),
+        }
     }
 
     #[test]

@@ -6,6 +6,11 @@
 //! input terms and a constant threshold term with bias 2.5, plus positive and
 //! negative branch synapses. Each producer is driven through its public API and
 //! its own finalisation; [`check_conditions`] is the one shared invariant.
+//!
+//! Issue #325 adds the condition-term cases: a structural add that proposes a
+//! new `condition` synapse is quantised by the finaliser, its recorded graft
+//! keeps its role and is re-quantised on the replaying run's grid, and a
+//! frozen condition synapse leaves the whole condition as built.
 //! Synthetic fixtures only: nothing here claims one factor beats another.
 
 use neat_ai_lamarck::backprop::{BackpropConfig, LearningSignal, WeightSignal};
@@ -17,17 +22,20 @@ use neat_ai_lamarck::combos::{
 };
 use neat_ai_lamarck::condition_quantise::{
     QUANTISE_TAG, QuantisePolicy, condition_on_grid, is_if, normalised_condition,
+    quantise_conditions,
 };
 use neat_ai_lamarck::finalise::Finaliser;
 use neat_ai_lamarck::focus::{FocusNeuronStats, IncomingSourceStats};
 use neat_ai_lamarck::followup::{FollowUpParent, plan_probes, probe_candidate};
 use neat_ai_lamarck::grafts::{
-    GraftReplayRequest, GraftStore, graft_from_add_synapse, replay_grafts,
+    GraftReplayRequest, GraftStore, apply_graft, graft_from_add_synapse,
+    record_structural_acceptance, replay_grafts,
 };
 use neat_ai_lamarck::mirror::MirrorPolicy;
 use neat_ai_lamarck::neutral_prune::FrozenEdges;
 use neat_ai_lamarck::observations::{ObservationsStatistics, ScalarStats, StatsMode};
 use neat_ai_lamarck::scorer::{DirectoryScorer, ScoreResult, ScoreSample, ScorerError};
+use neat_ai_lamarck::structural::RankedSource;
 use neat_core::{CreatureExport, parse_creature_json};
 use rand::{SeedableRng, rngs::StdRng};
 use std::collections::BTreeMap;
@@ -42,8 +50,10 @@ const FACTOR: f64 = 0.05;
 /// 0.05 grid once normalised, as a legacy creature would be), branches on x2
 /// and x3.
 fn incumbent() -> CreatureExport {
-    parse_creature_json(
-        r#"{
+    parse_creature_json(INCUMBENT_JSON).unwrap()
+}
+
+const INCUMBENT_JSON: &str = r#"{
       "semanticVersion":"4.0.0","forwardOnly":true,"input":4,"output":1,
       "neurons":[
         {"type":"constant","uuid":"c1","bias":2.5},
@@ -58,9 +68,16 @@ fn incumbent() -> CreatureExport {
         {"fromUUID":"c1","toUUID":"h","weight":-0.1,"type":"condition"},
         {"fromUUID":"h","toUUID":"o","weight":1.0}
       ]
-    }"#,
-    )
-    .unwrap()
+    }"#;
+
+/// The same creature with the constant's condition synapse marked frozen.
+fn frozen_incumbent_json() -> String {
+    let marked = INCUMBENT_JSON.replace(
+        r#"{"fromUUID":"c1","toUUID":"h","weight":-0.1,"type":"condition"}"#,
+        r#"{"fromUUID":"c1","toUUID":"h","weight":-0.1,"type":"condition","frozen":true}"#,
+    );
+    assert_ne!(marked, INCUMBENT_JSON);
+    marked
 }
 
 type SynapseKey = (String, String, Option<String>);
@@ -203,6 +220,13 @@ fn observations() -> ObservationsStatistics {
 /// A mirrored batch focused on `h`, whose condition synapses are its incoming
 /// sources, so the weight strategies move condition terms.
 fn generated_batch(incumbent: &CreatureExport) -> Vec<Candidate> {
+    generated_batch_with(incumbent, None)
+}
+
+fn generated_batch_with(
+    incumbent: &CreatureExport,
+    ranked_sources: Option<&[RankedSource]>,
+) -> Vec<Candidate> {
     let focus = FocusNeuronStats {
         neuron_uuid: "h".into(),
         squash: Some("IF".into()),
@@ -249,7 +273,7 @@ fn generated_batch(incumbent: &CreatureExport) -> Vec<Candidate> {
         focus_stats: &focus,
         incoming: &incoming,
         observations: &observations,
-        ranked_sources: None,
+        ranked_sources,
         learning: Some(&learning),
         backprop: &backprop,
         structural_only: false,
@@ -263,8 +287,15 @@ fn generated_batch(incumbent: &CreatureExport) -> Vec<Candidate> {
 
 /// Finalise `built` one by one, pairing each survivor with what it was built as.
 fn finalise_each(incumbent: &CreatureExport, built: Vec<Candidate>) -> Vec<(Candidate, Candidate)> {
-    let frozen = FrozenEdges::default();
-    let mut finaliser = Finaliser::new(incumbent, &frozen, QuantisePolicy::set(FACTOR));
+    finalise_each_frozen(incumbent, built, &FrozenEdges::default())
+}
+
+fn finalise_each_frozen(
+    incumbent: &CreatureExport,
+    built: Vec<Candidate>,
+    frozen: &FrozenEdges,
+) -> Vec<(Candidate, Candidate)> {
+    let mut finaliser = Finaliser::new(incumbent, frozen, QuantisePolicy::set(FACTOR));
     built
         .into_iter()
         .filter_map(|b| {
@@ -574,6 +605,201 @@ fn replaying_an_untyped_structural_graft_leaves_the_condition_alone() {
     // No creature the replay scored was tagged as a quantised condition.
     let seen = scorer.seen.lock().unwrap();
     assert!(seen.iter().any(|(stem, _)| stem != "baseline"));
+    for (stem, text) in seen.iter() {
+        assert!(
+            !text.contains(QUANTISE_TAG),
+            "{stem} carries {QUANTISE_TAG}"
+        );
+    }
+}
+
+/// The ranked source for the condition-term cases: input-2 reaches `h` only
+/// through its negative term. 0.002 normalises to 0.0025, under half the 0.05
+/// grid step, so quantising must move it.
+fn condition_source() -> Vec<RankedSource> {
+    vec![RankedSource {
+        from_uuid: "input-2".into(),
+        score: 0.5,
+        direction: 1.0,
+        weight_scale: 0.002,
+        ols_weight: None,
+    }]
+}
+
+fn is_condition_add(c: &Candidate) -> bool {
+    c.provenance.strategy == CandidateStrategy::StructuralAdd
+        && c.creature.synapses.iter().any(|s| {
+            s.from_uuid == "input-2"
+                && s.to_uuid == "h"
+                && s.synapse_type.as_deref() == Some("condition")
+        })
+}
+
+fn condition_add_weight(c: &CreatureExport) -> f64 {
+    c.synapses
+        .iter()
+        .find(|s| {
+            s.from_uuid == "input-2"
+                && s.to_uuid == "h"
+                && s.synapse_type.as_deref() == Some("condition")
+        })
+        .expect("a condition synapse input-2 -> h")
+        .weight
+}
+
+fn c1_condition_bits(c: &CreatureExport) -> u64 {
+    c.synapses
+        .iter()
+        .find(|s| s.from_uuid == "c1" && s.synapse_type.as_deref() == Some("condition"))
+        .unwrap()
+        .weight
+        .to_bits()
+}
+
+fn built_condition_add(inc: &CreatureExport) -> Candidate {
+    let ranked = condition_source();
+    generated_batch_with(inc, Some(&ranked))
+        .into_iter()
+        .find(is_condition_add)
+        .expect("a structural add of a condition term input-2 -> h")
+}
+
+#[test]
+fn structural_add_of_a_condition_term_is_quantised() {
+    let inc = incumbent();
+    let built = built_condition_add(&inc);
+    assert!(
+        built.provenance.mutation.contains("[condition]"),
+        "{}",
+        built.provenance.mutation
+    );
+    assert_eq!(condition_add_weight(&built.creature), 0.002);
+
+    let pairs = finalise_each(&inc, vec![built.clone()]);
+    let (_, finalised) = pairs
+        .first()
+        .expect("the condition add survives finalising");
+    check_conditions(&inc, &built.creature, &finalised.creature, FACTOR).unwrap();
+    assert!(condition_on_grid(&finalised.creature, "h", FACTOR));
+
+    let weight = condition_add_weight(&finalised.creature);
+    assert_ne!(weight, 0.0);
+    let coef = normalised_condition(&finalised.creature, "h")
+        .unwrap()
+        .into_iter()
+        .find(|(k, _)| k == "input-2")
+        .map(|(_, v)| v)
+        .expect("input-2 is a condition term");
+    assert!((coef.abs() - 0.05).abs() < 1e-9, "coefficient {coef}");
+    neat_ai_lamarck::validate::validate_creature(&finalised.creature, "test").unwrap();
+}
+
+#[test]
+fn replaying_a_condition_term_graft_requantises_on_the_run_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let inc = incumbent();
+    let built = built_condition_add(&inc);
+    let pairs = finalise_each(&inc, vec![built]);
+    let accepted = &pairs.first().expect("survives").1.creature;
+    assert!(condition_on_grid(accepted, "h", 0.05));
+    assert!(!condition_on_grid(accepted, "h", 0.1));
+
+    let mut store = GraftStore::new();
+    let id = record_structural_acceptance(&mut store, &inc, accepted);
+    assert_eq!(id.as_deref(), Some("edge:input-2->h[condition]"));
+    let path = dir.path().join("grafts.json");
+    store.save(&path).unwrap();
+    let store = GraftStore::load(&path).unwrap();
+    let graft = store
+        .get("edge:input-2->h[condition]")
+        .expect("loaded graft")
+        .clone();
+    assert_eq!(graft.synapses.len(), 1);
+    assert_eq!(graft.synapses[0].synapse_type.as_deref(), Some("condition"));
+
+    let frozen = FrozenEdges::default();
+    let scorer = RecordingScorer::default();
+    let replay = replay_grafts(
+        &scorer,
+        GraftReplayRequest {
+            host: &inc,
+            store,
+            training_data: dir.path(),
+            work_dir: &dir.path().join("grafts-work"),
+            deadline: Instant::now() + Duration::from_secs(60),
+            min_improvement: 1e-6,
+            baseline_hint: None,
+            frozen: &frozen,
+            quantise: QuantisePolicy::set(0.1),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!(replay.grafts_applied, 1);
+    assert!(
+        replay
+            .creature
+            .synapses
+            .iter()
+            .any(|s| s.from_uuid == "input-2"
+                && s.to_uuid == "h"
+                && s.synapse_type.as_deref() == Some("condition"))
+    );
+    assert!(condition_on_grid(&replay.creature, "h", 0.1));
+    let applied = apply_graft(&inc, &graft).unwrap();
+    check_conditions(&inc, &applied, &replay.creature, 0.1).unwrap();
+    let seen = scorer.seen.lock().unwrap();
+    for (stem, text) in seen.iter() {
+        assert!(
+            !text.contains(QUANTISE_TAG),
+            "{stem} carries {QUANTISE_TAG}"
+        );
+    }
+}
+
+#[test]
+fn a_condition_term_beside_a_frozen_condition_synapse_leaves_it_as_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = frozen_incumbent_json();
+    let inc = parse_creature_json(&text).unwrap();
+    let frozen = FrozenEdges::from_creature_json(&text);
+    let built = built_condition_add(&inc);
+
+    let pairs = finalise_each_frozen(&inc, vec![built.clone()], &frozen);
+    let (_, finalised) = pairs
+        .first()
+        .expect("the condition add survives finalising");
+    assert_eq!(
+        c1_condition_bits(&finalised.creature),
+        c1_condition_bits(&inc)
+    );
+    assert_eq!(
+        condition_add_weight(&finalised.creature).to_bits(),
+        condition_add_weight(&built.creature).to_bits()
+    );
+    assert!(quantise_conditions(&inc, &built.creature, FACTOR, &frozen).is_none());
+
+    let mut store = GraftStore::new();
+    let id = record_structural_acceptance(&mut store, &inc, &finalised.creature);
+    assert_eq!(id.as_deref(), Some("edge:input-2->h[condition]"));
+    let scorer = RecordingScorer::default();
+    let replay = replay_grafts(
+        &scorer,
+        GraftReplayRequest {
+            host: &inc,
+            store,
+            training_data: dir.path(),
+            work_dir: &dir.path().join("grafts"),
+            deadline: Instant::now() + Duration::from_secs(60),
+            min_improvement: 1e-6,
+            baseline_hint: None,
+            frozen: &frozen,
+            quantise: QuantisePolicy::set(FACTOR),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message));
+    assert_eq!(replay.grafts_applied, 1);
+    assert_eq!(c1_condition_bits(&replay.creature), c1_condition_bits(&inc));
+    let seen = scorer.seen.lock().unwrap();
     for (stem, text) in seen.iter() {
         assert!(
             !text.contains(QUANTISE_TAG),

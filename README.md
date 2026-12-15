@@ -488,15 +488,15 @@ scores each applicable graft as a single, then scores dampened combinations of
 the helpful ones, and applies the best accepted result. Persistently harmful
 grafts are retired. New structural accepts are recorded back into the store —
 for a combo accept, each structural member is recorded at its **solo** weights,
-never the dampened merge, so replay cannot double-dampen.
+never the dampened merge, so replay cannot double-dampen. A graft recorded from a condition-term add keeps its role: its id is `edge:<from>-><to>[condition]`, while untyped ids stay `edge:<from>-><to>`, and it counts as present only when an edge with that role exists. Replay re-quantises it on the replaying run's grid (issue #325).
 
 Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
-The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction, and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
+The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction (core compacts a copy with the `frozen` marks cleared, since neat-core's own frozen check would otherwise leave the redundant zero in place, and the marks are copied back onto what survives), and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
 
 ### Quantised IF conditions (issue #320)
 
-Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The list mirrors NEAT-AI-Forests because NEAT-AI-core has no shared quantisation helper yet. No factor is claimed to win.
+Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The factor list, the `grid-v1` scheme and grid rounding come from NEAT-AI-core's shared condition-quantisation helpers (the same list NEAT-AI-Forests uses); the draw stays Lamarck's policy. No factor is claimed to win.
 
 The finaliser quantises every new or changed effective IF condition before the candidate is fingerprinted, cached, scored or promoted, on every candidate path (batch, backfill, combinations and graft replay):
 
@@ -505,6 +505,7 @@ The finaliser quantises every new or changed effective IF condition before the c
 - Untouched conditions, branch weights and all other weights are left alone.
 - A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Every moved term except the scale term steps one grid value in the direction of its change (a non-constant term never passes magnitude 1). If nothing can move, the incumbent's exact weights are kept, so a pure rescale of the incumbent is never scored. Candidates that then collapse to the same creature are deduplicated.
 - Nothing is frozen: the grid limits resolution, not evolvability. A condition with any frozen condition synapse is left exactly as it is; a frozen IF neuron alone does not block it, because the weights of its unfrozen synapses are not frozen values (issue #318). A changed condition left off the grid this way is tagged `unquantised=true` rather than claiming the factor. A term on frozen structure (a synapse into or out of a frozen neuron) is never rounded to an exact zero, which compaction would remove and the finaliser would refuse; it keeps the smallest non-zero grid value of its sign.
+- Structural add can propose a condition term. When the focus is an IF neuron, the opening batch offers the top-ranked unused source as a new `condition` synapse at the strategy's usual weight, in the slot of that source's doubled-scale untyped edge (only when the condition proposal joins the batch), and the finaliser quantises it like any other changed condition (issue #325). A source that already holds a condition synapse into the focus is not proposed.
 
 Provenance:
 
@@ -555,7 +556,8 @@ already refuses a backward edge at the point of insertion; `neurons` and
 expected counts.
 
 Rule 25 of the shared rules requires synapses sorted by their compiled
-`(from, to)` index pair, so new edges are **inserted in canonical order** rather
+`(from, to, role)` index triple (the role is the synapse type, and an untyped
+synapse sorts as standard), so new edges are **inserted in canonical order** rather
 than appended (`structural::insert_synapse_ordered`).
 
 ### Memetic records survive structure changes (issues #197, #199)
@@ -829,7 +831,8 @@ to neat-core's `propagate_topological_loop_with_roles` (neat-core #929). For
 each record the loop presents an aggregate neuron as an `IDENTITY` sum over
 exactly the links that produced that record's activation (issue #83 moved into
 neat-core). The `MEAN` squash no longer exists in neat-core (removed in
-0.44.0), so there is no every-link case.
+0.44.0; neat-core v0.44 rejects it on load, neat-core #977), so there is no
+every-link case.
 
 ```mermaid
 flowchart LR
@@ -909,7 +912,7 @@ flowchart LR
 | `stats_weight` | Weight nudge on the best incoming source, direction from its correlation with the error, magnitude scaled by the source's standard deviation. |
 | `stats_bias` | Bias step scaled by the measured pre-activation spread, pushed away from saturation. |
 | `stats_skew_bias` | Output-focus bias stepped a quarter of the way from the target's mean towards its median when `\|skewness\| ≥ 0.25`, damped by the target's excess kurtosis and skipped when the neuron is saturated. |
-| `structural_add` | New upstream synapse from a residual-ranked unused source, weight from a fraction of the residual OLS coefficient. |
+| `structural_add` | New upstream synapse from a residual-ranked unused source, weight from a fraction of the residual OLS coefficient. On an IF focus it also proposes the top-ranked source as a new `condition` term (issue #325). |
 | `structural_add_neuron` | New hidden neuron bridging top residual sources into the focus, squash chosen from the residual sign and observation scale; falls back to splitting the strongest incoming synapse. |
 | `structural_weaken` | Halves the weight of the smallest-magnitude incoming synapse. |
 | `random` | Random bias or weight delta within ±0.05. |

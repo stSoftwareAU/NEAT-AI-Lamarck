@@ -16,7 +16,7 @@ use crate::log;
 use crate::scorer::{
     DirectoryScorer, ScoreResult, accepts_improvement, accepts_improvement_delta, improvement,
 };
-use crate::structural::insert_index_for_hidden;
+use crate::structural::{insert_index_for_hidden, insert_synapse_ordered};
 use crate::width::checked_creature_json_pretty;
 use neat_core::{CreatureExport, NeuronExport, SynapseExport};
 use serde::{Deserialize, Serialize};
@@ -208,8 +208,9 @@ fn synapse_key(s: &SynapseExport) -> (&str, &str, Option<&str>) {
 
 /// Merge mutation deltas from `variants` (each a near-clone of `base`) onto `base`.
 ///
-/// Conflicts (two variants changing the same neuron/edge to different values)
-/// return `Err` so that combo is skipped.
+/// New synapses land in canonical `(from, to, role)` order, as the shared
+/// validator requires. Conflicts (two variants changing the same neuron/edge
+/// to different values) return `Err` so that combo is skipped.
 #[allow(clippy::needless_update)]
 pub fn merge_candidate_deltas(
     base: &CreatureExport,
@@ -284,13 +285,18 @@ pub fn merge_candidate_deltas(
                     existing.weight = vs.weight;
                 }
             } else if !out.synapses.iter().any(|s| synapse_key(s) == key) {
-                out.synapses.push(SynapseExport {
-                    from_uuid: vs.from_uuid.clone(),
-                    to_uuid: vs.to_uuid.clone(),
-                    weight: vs.weight,
-                    synapse_type: vs.synapse_type.clone(),
-                    ..Default::default()
-                });
+                // Canonical (from, to, role) order, or the shared validator
+                // refuses the combo with SORT_FAILURE before it is scored.
+                insert_synapse_ordered(
+                    &mut out,
+                    SynapseExport {
+                        from_uuid: vs.from_uuid.clone(),
+                        to_uuid: vs.to_uuid.clone(),
+                        weight: vs.weight,
+                        synapse_type: vs.synapse_type.clone(),
+                        ..Default::default()
+                    },
+                );
             }
         }
     }
