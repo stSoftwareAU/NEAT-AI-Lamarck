@@ -104,7 +104,7 @@ New tests:
 Existing tests edited:
 
 - Every `Finaliser::new`, `ComboSelectRequest` and `GraftReplayRequest` in existing tests now passes `QuantisePolicy::set(0.05)`. None of those fixtures changes an IF condition, so their outcomes are unchanged.
-- `finalise.rs` `FinaliseTally` literals gained `quantised: 0`, and the summary string in `mixed_batch_tallies_and_keeps_order` gained `0 quantised, `. The compacted, pointless, refused and total counts are still asserted unchanged.
+- `finalise.rs` `FinaliseTally` literals gained `quantised: 0`, and the summary string in `mixed_batch_tallies_and_keeps_order` gained the `0 quantised,` segment. The compacted, pointless, refused and total counts are still asserted unchanged.
 
 Results:
 
