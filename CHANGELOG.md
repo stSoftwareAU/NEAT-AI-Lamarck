@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Every candidate path is proven to keep IF conditions on the run grid
+  (Issue #324).** A new integration test drives statistics-weight, random,
+  structural-weaken, a mirrored twin and a follow-up probe through
+  `generate_candidates` and the finaliser, two condition moves through
+  `select_best_with_combinations`, and an untyped structural graft through
+  `replay_grafts`, and checks one shared rule: each IF condition is either the
+  incumbent's or on the grid, and no non-condition weight or bias moved. A
+  negative case shows the rule fails for a candidate that skipped the
+  finaliser. Unit tests cover the zero-bias constant (coefficient 0, no tag)
+  and finite weights for every constant bias, and the run-level test now
+  shows the quantise tag survives reloading the written creature. Synthetic
+  fixtures only; no factor is claimed to win.
+
 - **IF conditions are quantised with a random per-run factor (Issue #320).**
   Each run draws one factor from 0.01, 0.025, 0.05 and 0.10 on a salted seed
   stream (mirroring NEAT-AI-Forests, as NEAT-AI-core has no shared helper yet;
