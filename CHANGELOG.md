@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Structural add can propose an IF condition term (Issue #325).** When the
+  focus neuron is IF, `fill_opening` now offers the top-ranked source as a
+  `condition`-typed structural add straight after its untyped add, at the same
+  weight (`structural add <from> -> <focus>[condition] w=...`). It takes the
+  slot of that source's 2x-scale untyped add, but only when the condition
+  proposal joins the batch, and is skipped for a source that
+  already holds a condition synapse into the focus; a source linked only
+  through another role is still proposed. `add_typed_synapse` writes the role,
+  the synapse sort key is now `(from, to, role)`, the batch dedup fingerprint
+  (`candidate_fingerprint`) hashes a synapse's role, and graft edge presence
+  checks the role of a typed graft edge, so the new synapse lands in validator order beside an
+  existing edge of another role. A recorded graft keeps `synapse_type` and the
+  id `edge:<from>-><to>[condition]` (untyped ids are unchanged); a typed graft
+  is present only when an edge with that role exists, and replay re-quantises
+  it on the replaying run's grid. `GRAFT_STORE_VERSION` is unchanged, so
+  existing stores load as before. Tests: unit tests in `structural`, `grafts`
+  and `candidates`, and three new cases in `condition_quantise_paths` covering
+  quantisation of the add, graft replay on a different grid, and a frozen
+  condition synapse leaving the condition as built.
+
 - **Every candidate path is proven to keep IF conditions on the run grid
   (Issue #324).** A new integration test drives statistics-weight, random,
   structural-weaken, a mirrored twin and a follow-up probe through

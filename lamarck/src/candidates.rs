@@ -7,9 +7,9 @@ use crate::observations::ObservationsStatistics;
 use crate::strategy_allocation::StrategyAllocation;
 use crate::structural::{
     NeuronBridgeSpec, OLS_WEIGHT_FRACTION, RankedSource, add_neuron_bridge, add_synapse,
-    first_previous_hidden_index, growth_squashes_for, pick_smart_source, random_uuid_v4,
-    rank_unused_sources, split_incoming_synapse, suggested_outbound_weight, suggested_weight,
-    suggested_weight_scaled, with_previous_hidden_first,
+    add_typed_synapse, first_previous_hidden_index, growth_squashes_for, pick_smart_source,
+    random_uuid_v4, rank_unused_sources, split_incoming_synapse, suggested_outbound_weight,
+    suggested_weight, suggested_weight_scaled, with_previous_hidden_first,
 };
 use crate::tags::{CreatureMeta, serialize_creature_with_meta_compact};
 use crate::width::{assert_same_width, checked_creature_json};
@@ -303,6 +303,10 @@ pub fn strategy_mix_summary(candidates: &[Candidate]) -> String {
 /// Public so a candidate built outside [`generate_candidate_batch`] — a
 /// follow-up probe (issue #219) — can be deduplicated against the batch it is
 /// joining rather than spending a scorer slot on a proposal already there.
+///
+/// A synapse's role (its `synapse_type`) is part of the identity, so a
+/// condition term does not collide with a standard edge on the same endpoints.
+/// An untyped synapse hashes exactly as it did before roles were keyed.
 pub fn candidate_fingerprint(incumbent_uuids: &HashSet<String>, creature: &CreatureExport) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -328,6 +332,9 @@ pub fn candidate_fingerprint(incumbent_uuids: &HashSet<String>, creature: &Creat
         hash_uuid(&synapse.from_uuid, &mut hasher);
         hash_uuid(&synapse.to_uuid, &mut hasher);
         synapse.weight.to_bits().hash(&mut hasher);
+        if let Some(role) = &synapse.synapse_type {
+            ("role", role).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -511,6 +518,19 @@ fn fill_opening(
         0,
         OLS_WEIGHT_FRACTION,
     ));
+    let if_focus = focus_is_if(ctx);
+    let condition_taken = if_focus
+        && !batch.is_full()
+        && batch
+            .push(build_structural_add_scaled_gated(
+                ctx,
+                ranked,
+                0,
+                OLS_WEIGHT_FRACTION,
+                true,
+                Some("condition"),
+            ))
+            .accepted();
     // Explicitly try hooking an unused previous hidden into the focus even when
     // its probe score is still zero (unmeasured prior).
     if let Some(hid_i) = first_previous_hidden_index(ranked)
@@ -527,6 +547,7 @@ fn fill_opening(
                 hid_i,
                 OLS_WEIGHT_FRACTION,
                 false,
+                None,
             ));
         }
     }
@@ -563,6 +584,11 @@ fn fill_opening(
     ] {
         if batch.is_full() {
             break;
+        }
+        // When the condition proposal joined the batch, it takes the slot the
+        // 2x scale would use.
+        if condition_taken && idx == 0 {
+            continue;
         }
         batch.push(build_structural_add_scaled(ctx, ranked, idx, scale));
     }
@@ -1042,17 +1068,31 @@ fn build_structural_add_scaled(
     source_index: usize,
     scale: f64,
 ) -> Option<Candidate> {
-    build_structural_add_scaled_gated(ctx, ranked, source_index, scale, true)
+    build_structural_add_scaled_gated(ctx, ranked, source_index, scale, true, None)
+}
+
+/// Whether the focus neuron is an `IF` neuron in the incumbent.
+fn focus_is_if(ctx: &CandidateGenContext<'_>) -> bool {
+    ctx.incumbent
+        .neurons
+        .iter()
+        .find(|n| n.uuid == ctx.focus_uuid)
+        .is_some_and(crate::condition_quantise::is_if)
 }
 
 /// Like [`build_structural_add_scaled`], optionally skipping the residual-score floor
 /// so candidate gen can still force-try an unused previous hidden before probes run.
+///
+/// `synapse_type` is the role of the proposed edge: `None` is a standard edge
+/// (blocked by any existing edge from the source), `Some(role)` is blocked only
+/// by an existing edge from the source with that same role.
 fn build_structural_add_scaled_gated(
     ctx: &CandidateGenContext<'_>,
     ranked: &[RankedSource],
     source_index: usize,
     scale: f64,
     require_score: bool,
+    synapse_type: Option<&str>,
 ) -> Option<Candidate> {
     let source = ranked.get(source_index)?;
     if require_score && source.score < 1e-4 {
@@ -1065,24 +1105,37 @@ fn build_structural_add_scaled_gated(
     }
     let mut creature = ctx.incumbent.clone();
     // Skip if this edge already exists (can happen when emitting multiple scales).
-    if creature
-        .synapses
-        .iter()
-        .any(|s| s.to_uuid == focus_uuid && s.from_uuid == source.from_uuid)
-    {
+    if creature.synapses.iter().any(|s| {
+        s.to_uuid == focus_uuid
+            && s.from_uuid == source.from_uuid
+            && match synapse_type {
+                None => true,
+                Some(role) => {
+                    neat_core::parse_synapse_type(s.synapse_type.as_deref())
+                        == neat_core::parse_synapse_type(Some(role))
+                }
+            }
+    }) {
         return None;
     }
     let from = source.from_uuid.clone();
     let score = source.score;
     let ols = source.ols_weight;
-    add_synapse(&mut creature, from.clone(), focus_uuid, weight);
+    add_typed_synapse(
+        &mut creature,
+        from.clone(),
+        focus_uuid,
+        weight,
+        synapse_type,
+    );
+    let role_tag = synapse_type.map_or(String::new(), |role| format!("[{role}]"));
     Some(Candidate {
         creature,
         provenance: CandidateProvenance {
             strategy: CandidateStrategy::StructuralAdd,
             focus_neuron: focus_uuid.to_string(),
             mutation: format!(
-                "structural add {from} -> {focus_uuid} w={weight} \
+                "structural add {from} -> {focus_uuid}{role_tag} w={weight} \
                  (score={score:.4}, ols={ols:?}, scale={scale:.3})"
             ),
             old_value: None,
@@ -3558,5 +3611,327 @@ mod tests {
                 > 1,
             "an unnamed strategy must keep proposing freely: {mix:?}"
         );
+    }
+
+    fn non_if_pin_batch() -> Vec<(String, String)> {
+        let incumbent = parse_creature_json(TWO_INPUT).unwrap();
+        let focus = FocusNeuronStats {
+            neuron_uuid: "o1".into(),
+            mean_error: Some(0.1),
+            mean_abs_error: Some(0.1),
+            mean_adjusted_error: Some(0.1),
+            mean_derivative: Some(1.0),
+            ..FocusNeuronStats::default()
+        };
+        let observations = obs_two_input(0.05, 0.8);
+        let cfg = BackpropConfig::default();
+        let ctx = CandidateGenContext {
+            incumbent: &incumbent,
+            focus_uuid: "o1",
+            focus_stats: &focus,
+            incoming: &[],
+            observations: &observations,
+            ranked_sources: None,
+            learning: None,
+            backprop: &cfg,
+            structural_only: false,
+            mirror: MirrorPolicy::default(),
+        };
+        let mut rng = StdRng::seed_from_u64(41);
+        let batch = generate_candidates(&ctx, 12, &mut rng);
+        let roles: Vec<_> = incumbent
+            .synapses
+            .iter()
+            .map(|s| s.synapse_type.clone())
+            .collect();
+        for c in &batch {
+            for s in &c.creature.synapses {
+                assert!(
+                    roles.contains(&s.synapse_type),
+                    "new role {:?}",
+                    s.synapse_type
+                );
+            }
+        }
+        batch
+            .iter()
+            .map(|c| {
+                (
+                    c.provenance.strategy.label().to_string(),
+                    c.provenance.mutation.clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_non_if_focus_batch_is_unchanged_by_condition_terms() {
+        let got = non_if_pin_batch();
+        let expected: Vec<(&str, &str)> = vec![
+            (
+                "structural_add",
+                "structural add input-1 -> o1 w=0.001 (score=0.8000, ols=None, scale=0.050)",
+            ),
+            (
+                "structural_add_neuron",
+                "structural add-neuron input-1+input-0 -> b58e229d-8644-4c1d-8309-9bed10cb6697 -> o1 squash=ABSOLUTE wa=0.001 wb=0.0005 wout=0.05 (scores=0.8000/0.0500)",
+            ),
+            (
+                "structural_add_neuron",
+                "structural add-neuron input-1+input-0 -> 2daf588d-dcea-4df8-9e23-9bb4fc88c75e -> o1 squash=Softplus wa=0.001 wb=0.0005 wout=0.05 (scores=0.8000/0.0500)",
+            ),
+            (
+                "structural_add_neuron",
+                "structural add-neuron input-1+input-0 -> cf751fce-e81b-4c95-8339-e0f9c14786ce -> o1 squash=GELU wa=0.001 wb=0.0005 wout=0.05 (scores=0.8000/0.0500)",
+            ),
+            (
+                "structural_add",
+                "structural add input-1 -> o1 w=0.002 (score=0.8000, ols=None, scale=0.100)",
+            ),
+            (
+                "structural_add",
+                "structural add input-0 -> o1 w=0.001 (score=0.0500, ols=None, scale=0.050)",
+            ),
+            (
+                "mean_error_bias",
+                "mean-error bias Δ 0.010000000000000002 (frac=0.100, deriv=1.0000, 0 -> 0.010000000000000002)",
+            ),
+            (
+                "stats_bias",
+                "stats bias Δ -0.00017896436183816844 (pre_std=0.0100, sat=0.000)",
+            ),
+            ("random", "random bias delta -0.048787621849769085"),
+            (
+                "stats_bias",
+                "stats bias Δ -0.00022961909701793505 (pre_std=0.0100, sat=0.000)",
+            ),
+            (
+                "stats_bias",
+                "stats bias Δ 0.00032468865554800976 (pre_std=0.0100, sat=0.000)",
+            ),
+            ("random", "random bias delta -0.0401611655521851"),
+        ];
+        let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(got, expected);
+    }
+
+    const IF_FOCUS: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 3,
+      "output": 1,
+      "neurons": [
+        {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"condition"},
+        {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"negative"},
+        {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"positive"},
+        {"fromUUID":"h","toUUID":"o1","weight":1.0}
+      ]
+    }"#;
+
+    fn if_focus_stats() -> FocusNeuronStats {
+        FocusNeuronStats {
+            neuron_uuid: "h".into(),
+            mean_error: Some(0.1),
+            mean_abs_error: Some(0.1),
+            mean_adjusted_error: Some(0.1),
+            mean_derivative: Some(1.0),
+            ..FocusNeuronStats::default()
+        }
+    }
+
+    fn ranked_source(from: &str, score: f64) -> RankedSource {
+        RankedSource {
+            from_uuid: from.into(),
+            score,
+            direction: 1.0,
+            weight_scale: 1.0,
+            ols_weight: None,
+        }
+    }
+
+    /// Candidates generated for focus `h` of `creature` with a fixed seed.
+    fn h_batch(creature: &CreatureExport, ranked: &[RankedSource]) -> Vec<Candidate> {
+        let focus = if_focus_stats();
+        let observations = obs_two_input(0.2, 0.8);
+        let cfg = BackpropConfig::default();
+        let ctx = CandidateGenContext {
+            incumbent: creature,
+            focus_uuid: "h",
+            focus_stats: &focus,
+            incoming: &[],
+            observations: &observations,
+            ranked_sources: Some(ranked),
+            learning: None,
+            backprop: &cfg,
+            structural_only: false,
+            mirror: MirrorPolicy::default(),
+        };
+        let mut rng = StdRng::seed_from_u64(9);
+        generate_candidates(&ctx, 12, &mut rng)
+    }
+
+    /// The structural-add candidates that add `from -> h`, with that new synapse.
+    fn adds_from<'a>(
+        batch: &'a [Candidate],
+        from: &str,
+    ) -> Vec<(&'a Candidate, &'a neat_core::SynapseExport)> {
+        batch
+            .iter()
+            .filter(|c| c.provenance.strategy == CandidateStrategy::StructuralAdd)
+            .filter_map(|c| {
+                c.creature
+                    .synapses
+                    .iter()
+                    .find(|s| s.from_uuid == from && s.to_uuid == "h")
+                    .map(|s| (c, s))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_if_focus_proposes_a_condition_term() {
+        let incumbent = parse_creature_json(IF_FOCUS).unwrap();
+        let ranked = [ranked_source("input-1", 0.8), ranked_source("input-2", 0.3)];
+        let batch = h_batch(&incumbent, &ranked);
+        let adds = adds_from(&batch, "input-1");
+        let typed = adds
+            .iter()
+            .find(|(_, s)| s.synapse_type.as_deref() == Some("condition"))
+            .expect("a condition term must be proposed");
+        let untyped = adds
+            .iter()
+            .find(|(_, s)| s.synapse_type.is_none())
+            .expect("the untyped add must still be proposed");
+        assert_eq!(typed.1.weight, untyped.1.weight);
+        assert!(typed.0.provenance.mutation.contains("h[condition]"));
+        for (c, _) in &adds {
+            crate::validate::validate_creature(&c.creature, "test").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_condition_term_takes_a_structural_add_slot() {
+        let if_creature = parse_creature_json(IF_FOCUS).unwrap();
+        let mut plain = if_creature.clone();
+        plain
+            .neurons
+            .iter_mut()
+            .find(|n| n.uuid == "h")
+            .unwrap()
+            .squash = Some("IDENTITY".into());
+        let source = |from: &str, score: f64| RankedSource {
+            weight_scale: 0.01,
+            ..ranked_source(from, score)
+        };
+        let ranked = [source("input-1", 0.8), source("input-2", 0.3)];
+        let with_if = h_batch(&if_creature, &ranked);
+        let without = h_batch(&plain, &ranked);
+        let muts = |b: &[Candidate]| -> Vec<String> {
+            b.iter().map(|c| c.provenance.mutation.clone()).collect()
+        };
+        let adds = |b: &[Candidate]| {
+            b.iter()
+                .filter(|c| c.provenance.strategy == CandidateStrategy::StructuralAdd)
+                .count()
+        };
+        assert_eq!(with_if.len(), without.len());
+        // The condition proposal takes the slot of the top source's
+        // doubled-scale untyped add, so the structural-add count is unchanged.
+        assert_eq!(adds(&with_if), adds(&without));
+        let doubled = |b: &[Candidate]| {
+            b.iter().any(|c| {
+                c.provenance.strategy == CandidateStrategy::StructuralAdd
+                    && c.provenance.mutation.contains("input-1")
+                    && c.provenance.mutation.contains("scale=0.100")
+            })
+        };
+        assert!(doubled(&without), "{:#?}", muts(&without));
+        assert!(!doubled(&with_if), "{:#?}", muts(&with_if));
+        assert!(
+            with_if
+                .iter()
+                .any(|c| c.provenance.mutation.contains("[condition]")),
+            "{:#?}",
+            muts(&with_if)
+        );
+    }
+
+    fn gated_condition(incumbent: &CreatureExport, ranked: &[RankedSource]) -> Option<Candidate> {
+        let focus = if_focus_stats();
+        let observations = obs_two_input(0.2, 0.8);
+        let cfg = BackpropConfig::default();
+        let ctx = CandidateGenContext {
+            incumbent,
+            focus_uuid: "h",
+            focus_stats: &focus,
+            incoming: &[],
+            observations: &observations,
+            ranked_sources: Some(ranked),
+            learning: None,
+            backprop: &cfg,
+            structural_only: false,
+            mirror: MirrorPolicy::default(),
+        };
+        build_structural_add_scaled_gated(
+            &ctx,
+            ranked,
+            0,
+            OLS_WEIGHT_FRACTION,
+            true,
+            Some("condition"),
+        )
+    }
+
+    #[test]
+    fn a_source_with_a_condition_synapse_is_not_proposed_again() {
+        let incumbent = parse_creature_json(IF_FOCUS).unwrap();
+        let ranked = [ranked_source("input-0", 0.8)];
+        assert!(gated_condition(&incumbent, &ranked).is_none());
+    }
+
+    #[test]
+    fn a_source_connected_through_another_role_may_be_proposed() {
+        let mut incumbent = parse_creature_json(IF_FOCUS).unwrap();
+        // Leave input-0 connected into h only through its negative and positive terms.
+        incumbent
+            .synapses
+            .retain(|s| s.synapse_type.as_deref() != Some("condition"));
+        incumbent.synapses.insert(
+            0,
+            neat_core::SynapseExport {
+                from_uuid: "input-1".into(),
+                to_uuid: "h".into(),
+                weight: 1.0,
+                synapse_type: Some("condition".into()),
+                ..Default::default()
+            },
+        );
+        incumbent.synapses.sort_by_key(|s| {
+            let idx = |u: &str| match u {
+                "input-0" => 0,
+                "input-1" => 1,
+                "h" => 3,
+                _ => 4,
+            };
+            (
+                idx(&s.from_uuid),
+                idx(&s.to_uuid),
+                neat_core::parse_synapse_type(s.synapse_type.as_deref()),
+            )
+        });
+        let ranked = [ranked_source("input-0", 0.8)];
+        let cand = gated_condition(&incumbent, &ranked).expect("another role must not block");
+        let added = cand
+            .creature
+            .synapses
+            .iter()
+            .filter(|s| s.from_uuid == "input-0" && s.synapse_type.as_deref() == Some("condition"))
+            .count();
+        assert_eq!(added, 1);
+        crate::validate::validate_creature(&cand.creature, "test").unwrap();
     }
 }
