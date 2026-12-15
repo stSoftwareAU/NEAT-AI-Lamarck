@@ -1548,10 +1548,7 @@ mod tests {
             {"fromUUID":"h1","toUUID":"o1","weight":1.0}
           ]
         }"#;
-        // Core #964 declines to prune a frozen-flagged creature, so both halves
-        // replay onto an unflagged host and the refusal comes from Lamarck's
-        // `FrozenEdges` guard.
-        let unflagged = parse_creature_json(&host_json.replace(r#","frozen":true"#, "")).unwrap();
+        let host = parse_creature_json(host_json).unwrap();
         let frozen = crate::neutral_prune::FrozenEdges::from_creature_json(host_json);
         let make_store = || {
             let mut store = GraftStore::new();
@@ -1562,13 +1559,13 @@ mod tests {
         };
 
         let dir = tempdir().unwrap();
-        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &frozen);
+        let (result, _) = replay_with(dir.path(), &host, make_store(), &frozen);
         assert!(result.store.retired.is_empty());
         assert!(result.store.get("edge:input-0->o1").is_some());
 
         let dir = tempdir().unwrap();
         let none = crate::neutral_prune::FrozenEdges::default();
-        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &none);
+        let (result, _) = replay_with(dir.path(), &host, make_store(), &none);
         assert_eq!(result.store.retired.len(), 1);
         assert_eq!(result.store.retired[0].reason, "redundant-zero");
     }

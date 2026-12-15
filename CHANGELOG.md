@@ -357,12 +357,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
   The v0.44.1 pin also brings neat-core #977 (the `MEAN` squash is rejected on
   load; Lamarck's `MEAN` backprop test is removed and the README aggregate
-  section updated) and neat-core #964 (`prune_zero_weight_synapses` returns a
-  frozen-flagged creature unchanged when pruning would break its frozen
-  topology, so such a candidate is now kept uncompacted, pinned by
-  `frozen_flagged_candidate_is_left_whole_by_core`, and the frozen-guard tests
-  hand core an unflagged candidate or host so Lamarck's own guard is what they
-  exercise).
+  section updated) and neat-core #964 (`prune_zero_weight_synapses` and
+  `cleanup_creature` return a frozen-marked creature unchanged when pruning
+  would break its frozen topology). The finaliser hands core a copy with its
+  `frozen` marks cleared and copies them back onto what survives, so every
+  scored creature is still pruned of new redundant exact-zero synapses and
+  Lamarck's own `FrozenEdges` guard refuses a compaction that breaks the frozen
+  contract, as before.
 
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
