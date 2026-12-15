@@ -345,6 +345,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Adopt neat-core's shared IF-condition quantisation helpers (Issue #326).**
+  The neat-core pin moves to v0.44.1. `FACTORS`, `SCHEME`, `validate_factor`,
+  `round_to_grid`, `on_grid`, `condition_terms` and `normalised_condition` in
+  `condition_quantise` are now re-exports of neat-core items instead of local
+  copies. Behaviour is unchanged: the same grid points, tags and seed to
+  factor draw, the last pinned by `resolve_draws_pinned_factors_for_fixed_seeds`.
+  An invalid `--quantise-factor` error now reads
+  `--quantise-factor: <core's reason>`.
+
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
   neurons through the links that carried each record. Lamarck no longer

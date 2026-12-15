@@ -496,7 +496,7 @@ The finaliser also guards the input creature's `"frozen": true` structure (issue
 
 ### Quantised IF conditions (issue #320)
 
-Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The list mirrors NEAT-AI-Forests because NEAT-AI-core has no shared quantisation helper yet. No factor is claimed to win.
+Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The factor list, the `grid-v1` scheme and grid rounding come from NEAT-AI-core's shared condition-quantisation helpers (the same list NEAT-AI-Forests uses); the draw stays Lamarck's policy. No factor is claimed to win.
 
 The finaliser quantises every new or changed effective IF condition before the candidate is fingerprinted, cached, scored or promoted, on every candidate path (batch, backfill, combinations and graft replay):
 

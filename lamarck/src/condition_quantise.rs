@@ -1,19 +1,24 @@
 //! Per-run quantisation of new or changed IF conditions (issue #320).
 //!
-//! Each run draws one **factor** from [`FACTORS`] (the same list as
-//! NEAT-AI-Forests `forests/src/quantise.rs`; NEAT-AI-core has no shared
-//! helper yet), or takes an explicit override. A new or changed IF condition
-//! is snapped onto the zero-anchored grid `k * factor` after being put in its
-//! canonical positively normalised form. Each term's effective coefficient is
-//! its weight, times the bias for a constant neuron (a zero-bias constant
-//! activates to 0, so its term is 0 and its weight is left alone). As in
-//! Forests, the scale is the largest absolute coefficient of the non-constant
-//! terms; constant (threshold) terms are divided by it but stay on the
-//! absolute grid `k * factor` at any size, so `x > 3.75` is on the 0.05 grid.
-//! Only a condition with no non-constant term takes its scale from the
-//! constants. Dividing by a positive scale never flips the predicate's sign,
-//! so the result is the same predicate at a representable resolution. Positive
-//! rescaling alone is not a change.
+//! The factor list, the `grid-v1` scheme, factor validation, grid rounding,
+//! condition terms and the normalised form are neat-core's shared convention
+//! (`neat_core::condition_quantise`, since v0.44.1; NEAT-AI-Forests keeps the
+//! same list and scheme). Lamarck keeps only policy: the seeded draw and its
+//! salt, the changed-condition decision, snapping and neighbour moves, the
+//! frozen skip and the tags.
+//!
+//! Each run draws one **factor** from [`FACTORS`], or takes an explicit
+//! override. A new or changed IF condition is snapped onto the zero-anchored
+//! grid `k * factor` after being put in its canonical positively normalised
+//! form. Each term's effective coefficient is its weight, times the bias for a
+//! constant neuron (a zero-bias constant activates to 0, so its term is 0 and
+//! its weight is left alone). The scale is the largest absolute coefficient of
+//! the non-constant terms; constant (threshold) terms are divided by it but
+//! stay on the absolute grid `k * factor` at any size, so `x > 3.75` is on the
+//! 0.05 grid. Only a condition with no non-constant term takes its scale from
+//! the constants. Dividing by a positive scale never flips the predicate's
+//! sign, so the result is the same predicate at a representable resolution.
+//! Positive rescaling alone is not a change.
 //!
 //! A mutation smaller than half a grid step would round straight back to the
 //! incumbent condition and be sterilised, so when the rounded candidate equals
@@ -42,16 +47,18 @@
 
 use crate::neutral_prune::FrozenEdges;
 use crate::tags::CreatureMeta;
-use neat_core::{CreatureExport, NeuronExport};
+use neat_core::{CreatureExport, NeuronExport, SynapseExport};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Candidate grid factors (mirrors NEAT-AI-Forests).
-pub const FACTORS: [f64; 4] = [0.01, 0.025, 0.05, 0.10];
-/// Scheme name: zero-anchored grid on the positively normalised condition.
-pub const SCHEME: &str = "grid-v1";
+// neat-core's shared quantisation convention (issue #326).
+pub use neat_core::{
+    CONDITION_QUANTISE_FACTORS as FACTORS, CONDITION_QUANTISE_SCHEME as SCHEME, condition_terms,
+    normalised_condition, on_condition_grid as on_grid, round_to_condition_grid as round_to_grid,
+    validate_condition_factor as validate_factor,
+};
 /// Neuron tag written by Lamarck.
 pub const QUANTISE_TAG: &str = "lamarck-quantise-factor";
 /// Neuron tag written by NEAT-AI-Forests (never modified here).
@@ -109,24 +116,13 @@ impl QuantisePolicy {
     }
 }
 
-/// Accept a finite factor in `(0, 1]`.
-pub fn validate_factor(f: f64) -> Result<(), String> {
-    if f.is_finite() && f > 0.0 && f <= 1.0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "--quantise-factor must be a finite number greater than 0 and at most 1 (got {f})"
-        ))
-    }
-}
-
 /// Resolve the run policy. The draw is always taken so an override shifts nothing.
 pub fn resolve(override_factor: Option<f64>, seed: u64) -> Result<QuantisePolicy, String> {
     let mut rng = StdRng::seed_from_u64(seed ^ SALT);
     let drawn = FACTORS[rng.random_range(0..FACTORS.len())];
     match override_factor {
         Some(f) => {
-            validate_factor(f)?;
+            validate_factor(f).map_err(|e| format!("--quantise-factor: {e}"))?;
             Ok(QuantisePolicy::set(f))
         }
         None => Ok(QuantisePolicy {
@@ -134,20 +130,6 @@ pub fn resolve(override_factor: Option<f64>, seed: u64) -> Result<QuantisePolicy
             source: FactorSource::Drawn,
         }),
     }
-}
-
-/// Nearest multiple of `factor` (non-finite input is returned unchanged).
-pub fn round_to_grid(x: f64, factor: f64) -> f64 {
-    if !x.is_finite() || !factor.is_finite() || factor <= 0.0 {
-        return x;
-    }
-    let k = (x / factor).round() as i64;
-    k as f64 * factor
-}
-
-/// True when `x` is within tolerance of its grid point.
-pub fn on_grid(x: f64, factor: f64) -> bool {
-    (x - round_to_grid(x, factor)).abs() <= 1e-9 * x.abs().max(1.0)
 }
 
 /// True for an IF neuron.
@@ -181,7 +163,8 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// The bias of a constant neuron whose term counts as `weight * bias`.
+    /// The bias of a constant neuron whose term counts as `weight * bias`. It
+    /// must match core's constant rule (a `constant` neuron with a finite bias).
     fn const_bias(&self, from: &str) -> Option<f64> {
         let n = self.neurons.get(from)?;
         (n.neuron_type == "constant" && n.bias.is_finite()).then_some(n.bias)
@@ -191,34 +174,65 @@ impl<'a> Index<'a> {
         self.conditions.get(uuid).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    fn terms(&self, c: &CreatureExport, uuid: &str) -> Vec<Term> {
-        self.idx(uuid)
+    /// A small creature holding only the IF neuron `uuid`, the neurons its
+    /// condition synapses read from and those synapses. Core's helpers scan
+    /// the whole creature they are given, so they get this view to stay linear
+    /// in the condition's size.
+    fn view(&self, c: &CreatureExport, uuid: &str) -> CreatureExport {
+        let synapses: Vec<SynapseExport> = self
+            .idx(uuid)
             .iter()
-            .map(|&i| {
-                let s = &c.synapses[i];
-                let bias = self.const_bias(&s.from_uuid);
-                Term {
-                    from: s.from_uuid.clone(),
-                    coef: s.weight * bias.unwrap_or(1.0),
-                    bias,
-                }
+            .map(|&i| c.synapses[i].clone())
+            .collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut neurons = Vec::new();
+        let wanted = std::iter::once(uuid).chain(synapses.iter().map(|s| s.from_uuid.as_str()));
+        for u in wanted {
+            if let Some(n) = self.neurons.get(u)
+                && seen.insert(u)
+            {
+                neurons.push((*n).clone());
+            }
+        }
+        CreatureExport {
+            input: c.input,
+            output: c.output,
+            neurons,
+            synapses,
+            semantic_version: None,
+            forward_only: c.forward_only,
+            memetic: None,
+        }
+    }
+
+    fn terms_of(&self, view: &CreatureExport, uuid: &str) -> Vec<Term> {
+        neat_core::condition_terms(view, uuid)
+            .into_iter()
+            .map(|(from, coef)| Term {
+                coef,
+                bias: self.const_bias(&from),
             })
             .collect()
     }
 
+    /// The terms and the normalised condition, from one view (`None` when not
+    /// an IF or degenerate).
+    fn condition(&self, c: &CreatureExport, uuid: &str) -> Option<Condition> {
+        let view = self.view(c, uuid);
+        let normalised = neat_core::normalised_condition(&view, uuid)?;
+        Some((self.terms_of(&view, uuid), normalised))
+    }
+
     fn normalised(&self, c: &CreatureExport, uuid: &str) -> Option<Vec<(String, f64)>> {
-        if !is_if(self.neurons.get(uuid)?) {
-            return None;
-        }
-        let terms = self.terms(c, uuid);
-        let (s, _) = scale_of(&terms)?;
-        Some(terms.into_iter().map(|t| (t.from, t.coef / s)).collect())
+        neat_core::normalised_condition(&self.view(c, uuid), uuid)
     }
 }
 
+/// A condition's terms beside its normalised `(from, coefficient)` form.
+type Condition = (Vec<Term>, Vec<(String, f64)>);
+
 /// One condition term: its effective coefficient and, for a constant neuron, its bias.
 struct Term {
-    from: String,
     /// `weight * bias` for a constant neuron (0 for a zero bias), else the weight.
     coef: f64,
     bias: Option<f64>,
@@ -235,38 +249,14 @@ impl Term {
     }
 }
 
-/// `(from_uuid, effective coefficient)` of condition synapses into `uuid`, in synapse order.
-pub fn condition_terms(c: &CreatureExport, uuid: &str) -> Vec<(String, f64)> {
-    Index::new(c)
-        .terms(c, uuid)
-        .into_iter()
-        .map(|t| (t.from, t.coef))
-        .collect()
-}
-
-/// The scale (largest absolute coefficient) and whether constant terms are
-/// counted in it. As in Forests it comes from the non-constant terms; only a
-/// condition with no non-zero non-constant term falls back to all terms, and
-/// then every term is clamped to `[-1, 1]`.
-fn scale_of(terms: &[Term]) -> Option<(f64, bool)> {
-    let max = |only_inputs: bool| {
-        terms
-            .iter()
-            .filter(|t| !(only_inputs && t.is_const()))
-            .map(|t| t.coef.abs())
-            .fold(0.0_f64, f64::max)
-    };
-    let s = max(true);
-    if s.is_finite() && s > 0.0 {
-        return Some((s, false));
-    }
-    let s = max(false);
-    (s.is_finite() && s > 0.0).then_some((s, true))
-}
-
-/// Terms divided by the scale (`None` when not an IF or degenerate).
-pub fn normalised_condition(c: &CreatureExport, uuid: &str) -> Option<Vec<(String, f64)>> {
-    Index::new(c).normalised(c, uuid)
+/// True when core took the scale from all terms because no non-constant term
+/// has a non-zero finite coefficient (only then are threshold terms clamped
+/// like the rest rather than kept on the absolute grid). Only meaningful when
+/// `normalised_condition` returned `Some`.
+fn thresholds_set_scale(terms: &[Term]) -> bool {
+    !terms
+        .iter()
+        .any(|t| !t.is_const() && t.coef.is_finite() && t.coef != 0.0)
 }
 
 /// True when `v` (a normalised coefficient, so `|v| <= 1`) is a grid value:
@@ -310,15 +300,12 @@ fn neighbour(q: f64, dir: f64, factor: f64) -> Option<f64> {
 /// `factor` or ±1 for a clamped term, a multiple of `factor` for a threshold.
 pub fn condition_on_grid(c: &CreatureExport, uuid: &str, factor: f64) -> bool {
     let index = Index::new(c);
-    if !index.neurons.get(uuid).is_some_and(|n| is_if(n)) {
-        return false;
-    }
-    let terms = index.terms(c, uuid);
-    let Some((s, in_scale)) = scale_of(&terms) else {
+    let Some((terms, cn)) = index.condition(c, uuid) else {
         return false;
     };
-    terms.iter().all(|t| {
-        let v = t.coef / s;
+    let in_scale = thresholds_set_scale(&terms);
+    terms.iter().zip(&cn).all(|(t, (_, v))| {
+        let v = *v;
         if t.is_const() && !in_scale {
             on_grid(v, factor)
         } else {
@@ -457,11 +444,10 @@ pub fn quantise_against(
         }) {
             continue;
         }
-        let terms = index.terms(candidate, &uuid);
-        let Some((s, in_scale)) = scale_of(&terms) else {
+        let Some((terms, cn)) = index.condition(candidate, &uuid) else {
             continue;
         };
-        let cn: Vec<(String, f64)> = terms.iter().map(|t| (t.from.clone(), t.coef / s)).collect();
+        let in_scale = thresholds_set_scale(&terms);
         // A threshold stays on the absolute grid; every other term is clamped.
         let absolute: Vec<bool> = terms.iter().map(|t| t.is_const() && !in_scale).collect();
         // The scale term is the first clamped term at magnitude 1; it stays exactly ±1.
@@ -777,12 +763,12 @@ mod tests {
         let p = resolve(Some(0.2), 7).unwrap();
         assert_eq!(p, QuantisePolicy::set(0.2));
         for bad in [0.0, -1.0, f64::NAN, 1.5] {
+            assert!(validate_factor(bad).is_err());
             assert!(
-                validate_factor(bad)
+                resolve(Some(bad), 1)
                     .unwrap_err()
                     .contains("--quantise-factor")
             );
-            assert!(resolve(Some(bad), 1).is_err());
         }
         assert_eq!(
             QuantisePolicy::set(0.05).run_tag(7),
