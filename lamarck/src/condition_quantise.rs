@@ -17,8 +17,10 @@
 //! of its change (a neighbour move).
 //!
 //! Nothing is frozen: quantisation constrains the resolution of a proposed
-//! condition, not its ability to evolve. Conditions touching frozen neurons or
-//! synapses are left exactly as they are, preserving the frozen contract.
+//! condition, not its ability to evolve. A condition with any frozen condition
+//! synapse is left exactly as it is, preserving the frozen contract. A frozen
+//! IF neuron alone does not block it: weights of unfrozen synapses are not
+//! frozen values.
 //! Terms that round to zero get weight `0.0`; the finaliser's zero-weight
 //! compaction prunes them later.
 //!
@@ -237,9 +239,6 @@ pub fn quantise_conditions(
     let mut creature = candidate.clone();
     let mut quantised = Vec::new();
     for uuid in changed_conditions(incumbent, candidate) {
-        if frozen.is_frozen_neuron(&uuid) {
-            continue;
-        }
         let idx: Vec<usize> = candidate
             .synapses
             .iter()
@@ -272,11 +271,18 @@ pub fn quantise_conditions(
                 (q_map.get(k).unwrap_or(&0.0) - iq).abs() <= 1e-9
             });
             if same {
-                for ((k, cv), qv) in cn.iter().zip(q.iter_mut()) {
-                    let _ = cv;
+                for ((k, _), qv) in cn.iter().zip(q.iter_mut()) {
+                    // The scale term (|q| == 1) never moves, and a nudge must
+                    // not push a coefficient past magnitude 1.
+                    if (qv.abs() - 1.0).abs() <= 1e-9 {
+                        continue;
+                    }
                     let d = cn_map.get(k).unwrap_or(&0.0) - inc_map.get(k).unwrap_or(&0.0);
                     if d.abs() > REL_EPS {
-                        *qv = round_to_grid(*qv + factor * d.signum(), factor);
+                        let next = round_to_grid(*qv + factor * d.signum(), factor);
+                        if next.abs() <= 1.0 + 1e-9 {
+                            *qv = next;
+                        }
                     }
                 }
             }
@@ -349,6 +355,13 @@ pub fn stamp_conditions(
     let run = stamp.policy.run_tag(stamp.seed);
     let mutation = stamp.mutation.replace(',', ";");
     for uuid in changed_conditions(previous, current) {
+        if !condition_on_grid(current, &uuid, stamp.policy.factor) {
+            // Left alone (for example a frozen condition synapse): no claim.
+            if let Some(tags) = meta.neuron_tags.get_mut(&uuid) {
+                tags.retain(|t| t.name != QUANTISE_TAG);
+            }
+            continue;
+        }
         let (origin_corpus, origin) = match tag_value(meta, &uuid, QUANTISE_TAG) {
             Some(old) => (
                 field(old, "originCorpus")
@@ -357,14 +370,14 @@ pub fn stamp_conditions(
                 field(old, "origin").unwrap_or("untagged").to_string(),
             ),
             None => {
-                let origin = if let Some(f) = tag_value(meta, &uuid, FORESTS_QUANTISE_TAG) {
-                    format!("forests({})", f.replace(',', ";"))
+                if let Some(f) = tag_value(meta, &uuid, FORESTS_QUANTISE_TAG) {
+                    let c = field(f, "corpus").unwrap_or("unknown").replace(',', ";");
+                    (c, format!("forests({})", f.replace(',', ";")))
                 } else if find(previous, &uuid).is_none() {
-                    "lamarck-new".to_string()
+                    (stamp.corpus.to_string(), "lamarck-new".to_string())
                 } else {
-                    "untagged".to_string()
-                };
-                (stamp.corpus.to_string(), origin)
+                    ("unknown".to_string(), "untagged".to_string())
+                }
             }
         };
         let value = format!(
@@ -498,8 +511,36 @@ mod tests {
         let frozen = FrozenEdges::from_creature_json(text);
         let out = quantise_conditions(&cond(0.83, -0.30), &cond(0.83, -0.3127), 0.05, &frozen);
         assert!(out.is_none());
+    }
+
+    #[test]
+    fn frozen_neuron_alone_does_not_block_quantisation() {
         let fz = FrozenEdges::from_creature_json(r#"{"neurons":[{"uuid":"h","frozen":true}]}"#);
-        assert!(quantise_conditions(&cond(0.83, -0.30), &cond(0.83, -0.3127), 0.05, &fz).is_none());
+        let out = quantise_conditions(&cond(0.83, -0.30), &cond(0.83, -0.3127), 0.05, &fz).unwrap();
+        assert!(approx(w(&out.creature, "c1"), -0.4));
+    }
+
+    #[test]
+    fn nudge_never_pushes_a_coefficient_past_one() {
+        let inc = cond(1.0, 0.99);
+        let cand = cond(1.0, 0.995);
+        let out = quantise_conditions(&inc, &cand, 0.05, &FrozenEdges::default()).unwrap();
+        assert!(condition_on_grid(&out.creature, "h", 0.05));
+        assert!(approx(w(&out.creature, "input-0"), 1.0));
+        assert!(approx(w(&out.creature, "c1"), 1.0));
+        assert!(out.creature.synapses.iter().all(|s| s.weight.abs() <= 1.0));
+    }
+
+    #[test]
+    fn existing_quantised_condition_can_evolve_to_a_different_factor() {
+        let inc = cond(1.0, -0.35);
+        assert!(condition_on_grid(&inc, "h", 0.05));
+        let cand = cond(1.0, -0.333);
+        let out = quantise_conditions(&inc, &cand, 0.025, &FrozenEdges::default()).unwrap();
+        assert!(approx(w(&out.creature, "input-0"), 1.0));
+        assert!(approx(w(&out.creature, "c1"), -0.325));
+        assert!(condition_on_grid(&out.creature, "h", 0.025));
+        assert!(!condition_on_grid(&out.creature, "h", 0.05));
     }
 
     #[test]
@@ -545,7 +586,7 @@ mod tests {
         let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap().to_string();
         assert_eq!(
             v,
-            "factor=0.05,scheme=grid-v1,source=set,seed=7,corpus=c1,originCorpus=c1,mutation=a;b,experiment=3,origin=forests(factor=0.05;x=1)"
+            "factor=0.05,scheme=grid-v1,source=set,seed=7,corpus=c1,originCorpus=unknown,mutation=a;b,experiment=3,origin=forests(factor=0.05;x=1)"
         );
         assert_eq!(
             tag_value(&meta, "h", FORESTS_QUANTISE_TAG),
@@ -565,7 +606,7 @@ mod tests {
         stamp_conditions(&mut meta, &cur, &cur2, &stamp(0.01, "c2"));
         let v2 = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
         assert!(v2.starts_with("factor=0.01,"));
-        assert!(v2.contains("corpus=c2,originCorpus=c1,"));
+        assert!(v2.contains("corpus=c2,originCorpus=unknown,"));
         assert!(v2.ends_with("origin=forests(factor=0.05;x=1)"));
 
         // stops being IF: tag removed
@@ -589,6 +630,57 @@ mod tests {
             tag_value(&meta, "h", QUANTISE_TAG)
                 .unwrap()
                 .ends_with("origin=lamarck-new")
+        );
+    }
+
+    #[test]
+    fn frozen_condition_changed_neuron_gets_no_tag_and_stale_tag_removed() {
+        let prev = cond(0.83, -0.30);
+        let cur = cond(0.83, -0.3127); // off grid: left alone
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
+        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_none());
+        meta.upsert_neuron("h", QUANTISE_TAG, "factor=0.05,origin=untagged");
+        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
+        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_none());
+    }
+
+    #[test]
+    fn untagged_origin_gets_unknown_origin_corpus() {
+        let prev = cond(1.0, -0.35);
+        let cur = cond(1.0, -0.40);
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
+        let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
+        assert!(v.contains("corpus=c1,originCorpus=unknown,"), "{v}");
+        assert!(v.ends_with("origin=untagged"));
+    }
+
+    #[test]
+    fn forests_origin_uses_its_corpus_field() {
+        let prev = cond(1.0, -0.35);
+        let cur = cond(1.0, -0.40);
+        let mut meta = CreatureMeta::default();
+        meta.upsert_neuron("h", FORESTS_QUANTISE_TAG, "factor=0.05,corpus=fc");
+        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
+        let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
+        assert!(v.contains("corpus=c1,originCorpus=fc,"), "{v}");
+    }
+
+    #[test]
+    fn stamped_tags_survive_serialise_roundtrip() {
+        let prev = cond(1.0, -0.35);
+        let cur = cond(1.0, -0.40);
+        let mut meta = CreatureMeta::default();
+        meta.upsert_neuron("h", FORESTS_QUANTISE_TAG, "factor=0.05,x=1");
+        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
+        let want = tag_value(&meta, "h", QUANTISE_TAG).unwrap().to_string();
+        let text = crate::tags::serialize_creature_with_meta(&cur, &meta).unwrap();
+        let back = CreatureMeta::from_creature_json(&text);
+        assert_eq!(tag_value(&back, "h", QUANTISE_TAG), Some(want.as_str()));
+        assert_eq!(
+            tag_value(&back, "h", FORESTS_QUANTISE_TAG),
+            Some("factor=0.05,x=1")
         );
     }
 }
