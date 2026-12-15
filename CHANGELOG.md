@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **IF conditions are quantised with a random per-run factor (Issue #320).**
+  Each run draws one factor from 0.01, 0.025, 0.05 and 0.10 on a salted seed
+  stream (mirroring NEAT-AI-Forests, as NEAT-AI-core has no shared helper yet;
+  no factor is claimed to win), or takes `--quantise-factor` in `(0, 1]`. The
+  finaliser snaps every new or changed effective IF condition, in its
+  positively normalised form, onto that grid before fingerprinting, caching,
+  scoring and promotion on every candidate path. Sub-step changes move to the
+  neighbouring grid point, nothing is frozen, and frozen condition synapses
+  or IF neurons are left as they are. The journal header records
+  `quantise {factor, source, scheme}`, accepted IF neurons carry a
+  `lamarck-quantise-factor` provenance tag (the Forests tag is never
+  rewritten), and the accepted creature gets a run summary tag.
+
 - **Candidates are finalised before they reach the scorer (Issue #301).**
   A new `finalise` module runs once per completed candidate and, when the
   candidate introduces an exact-zero (`+0.0` or `-0.0`) synapse the incumbent

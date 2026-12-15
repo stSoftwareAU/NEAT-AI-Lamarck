@@ -373,6 +373,7 @@ Leaving these unset changes behaviour.
 | `--focus-neuron` | Pin every experiment to one neuron UUID (debug / smoke); overrides `--focus-policy`. With `--focus-neighbourhood-neurons` set, the pinned neuron is the root the region is derived from, so the batch is also aimed at its members — see [Focus-neighbourhood expansion](#focus-neighbourhood-expansion). |
 | `--structural-only` | Generate only synapse/neuron growth candidates. |
 | `--no-mirrored-sampling` | Score signed perturbation candidates alone instead of beside their `−δ` mirror (issue #203). Mirrored pairs are **on** by default; this is the A/B arm the journal's `mirrorWinRate` is read against. See [Mirrored (antithetic) sampling](#mirrored-antithetic-sampling). |
+| `--quantise-factor` | Grid factor for quantising new or changed IF conditions, in `(0, 1]` (issue #320). Overrides the per-run draw from 0.01, 0.025, 0.05, 0.10. See [Quantised IF conditions](#quantised-if-conditions-issue-320). |
 | `--neutral-prune` | Opportunistically prune a synapse whose already-scored weight perturbation left raw error unchanged (issue #305). Off by default; opt-in arm. See [Neutral-perturbation pruning](#neutral-perturbation-pruning). |
 | `--followup-candidates` | Follow-up candidates one accepted win may spend probing its own neighbourhood (issue #219). Default `0` — **off**, the arm the burst is measured against. The probes join the ordinary batch and face the same screen and full-corpus gate; `report` prices them against the ordinary trials they ran beside. See [Local follow-up search after an accept](#local-follow-up-search-after-an-accept). |
 | `--followup-experiments` | Experiments one follow-up burst may span before it is dropped (issue #219). Default `2`; the candidate cap is spread across them, so this is what bounds a burst's wall-clock. Must be `>= 1` when `--followup-candidates` is set — `0` aborts the run rather than silently disabling the arm it was set for. |
@@ -499,6 +500,26 @@ never the dampened merge, so replay cannot double-dampen.
 Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
 The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction, and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
+
+### Quantised IF conditions (issue #320)
+
+Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The list mirrors NEAT-AI-Forests because NEAT-AI-core has no shared quantisation helper yet. No factor is claimed to win.
+
+The finaliser quantises every new or changed effective IF condition before the candidate is fingerprinted, cached, scored or promoted, on every candidate path (batch, backfill, combinations and graft replay):
+
+- The condition is the set of condition-role synapses into the IF neuron. A constant neuron's term counts as `weight * bias`, so thresholds are ordinary terms. The IF bias does not take part in the predicate.
+- Quantisation works on the positively normalised form (every coefficient divided by the largest absolute coefficient), which keeps the predicate's sign, and snaps each coefficient to a multiple of the factor. Positive rescaling alone is not a change.
+- Untouched conditions, branch weights and all other weights are left alone.
+- A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Candidates that then collapse to the same creature are deduplicated.
+- Nothing is frozen: the grid limits resolution, not evolvability. An existing frozen condition synapse or frozen IF neuron is left exactly as it is.
+
+Provenance:
+
+- The journal `runHeader` records `quantise {factor, source, scheme}` on every run (`source` is `drawn` or `set`; `scheme` is `grid-v1`).
+- Each accepted changed or new IF neuron gets the neuron tag `lamarck-quantise-factor` = `factor=…,scheme=grid-v1,source=…,seed=…,corpus=…,originCorpus=…,mutation=…,experiment=…,origin=…`. `origin` is `forests(<original forests-quantise-factor value>)`, `lamarck-new` or `untagged`, and is kept across later changes.
+- The Forests `forests-quantise-factor` tag is never rewritten.
+- A neuron that stops being IF loses the Lamarck tag.
+- The accepted creature gets a creature-level `lamarck-quantise-factor` run summary.
 
 ### Creature validation gate
 
@@ -2187,6 +2208,7 @@ NEAT-AI-Lamarck/
     ├── structural.rs        # graph mutation primitives + residual ranking
     ├── combos.rs            # candidate merging and stacked-synapse dampening
     ├── finalise.rs          # zero-weight finalisation + frozen guard before scoring (#301, #318)
+    ├── condition_quantise.rs # per-run grid quantisation of new or changed IF conditions (#320)
     ├── grafts.rs            # structural graft store and phase-G replay
     ├── scorer.rs
     ├── scorer_cost.rs      # fixed vs marginal per-call scorer cost (issue #112)
