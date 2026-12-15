@@ -325,6 +325,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **neat-core pin moves to v0.44.1, which removes the `MEAN` squash.** The
+  family-sync job moved the pin from v0.40.1 and its `cargo test` run failed
+  on four tests. The `MEAN` backprop test is deleted, because core no longer
+  has the squash. The zero-edge-into-aggregate finaliser test now uses
+  `MINIMUM`. Core 0.44 declines to compact a creature that carries `frozen`
+  flags, so the two frozen-edge guard tests clear those flags to keep
+  exercising Lamarck's own guard. A new test pins core's gate. The README's
+  aggregate section no longer lists `MEAN`.
+
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
   neurons through the links that carried each record. Lamarck no longer

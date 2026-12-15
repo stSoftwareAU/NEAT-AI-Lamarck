@@ -819,27 +819,26 @@ analyse-without-apply `LearningSignal`.
 A hidden neuron has no natural target — blame comes from the propagated learning
 signal, never an invented `expected_hidden - actual_hidden`.
 
-#### Aggregate neurons (MINIMUM / MAXIMUM / IF / MEAN)
+#### Aggregate neurons (MINIMUM / MAXIMUM / IF)
 
 A neuron's *squash* is its activation ("squashing") function — `TANH` on a
-typical hidden neuron; `MINIMUM`, `MAXIMUM`, `IF` and `MEAN` are squashes too.
+typical hidden neuron; `MINIMUM`, `MAXIMUM` and `IF` are squashes too.
 
 Lamarck passes each synapse's role (condition / positive / negative / standard)
 to neat-core's `propagate_topological_loop_with_roles` (neat-core #929). For
 each record the loop presents an aggregate neuron as an `IDENTITY` sum over
 exactly the links that produced that record's activation (issue #83 moved into
-neat-core); `MEAN` keeps every inward link.
+neat-core). The `MEAN` squash no longer exists in neat-core (removed in
+0.44.0), so there is no every-link case.
 
 ```mermaid
 flowchart LR
     subgraph record["per training record"]
-        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF / MEAN"] --> B{"select carrying links"}
+        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF"] --> B{"select carrying links"}
         B -->|MIN / MAX| C["single winning link"]
         B -->|IF| D["taken branch links<br/>(condition gates, never carries)"]
-        B -->|MEAN| G["every inward link"]
         C --> E["present as IDENTITY sum<br/>over the selection"]
         D --> E
-        G --> E
         E --> F["neat-core standard path:<br/>bias + weight deltas, error upstream"]
     end
 ```

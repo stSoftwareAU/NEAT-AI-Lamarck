@@ -1342,9 +1342,20 @@ mod tests {
         assert!(result.store.retired.is_empty());
         assert!(result.store.get("edge:input-0->o1").is_some());
 
+        // The control: with Lamarck's frozen set empty and the `frozen` flags
+        // `neat-core` reads off the host cleared, nothing guards the frozen
+        // edge, so the zero graft is retired. (`neat-core` 0.44 would itself
+        // decline to compact a creature carrying frozen flags.)
+        let mut unflagged = host.clone();
+        for n in &mut unflagged.neurons {
+            n.frozen = None;
+        }
+        for s in &mut unflagged.synapses {
+            s.frozen = None;
+        }
         let dir = tempdir().unwrap();
         let none = crate::neutral_prune::FrozenEdges::default();
-        let (result, _) = replay_with(dir.path(), &host, make_store(), &none);
+        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &none);
         assert_eq!(result.store.retired.len(), 1);
         assert_eq!(result.store.retired[0].reason, "redundant-zero");
     }

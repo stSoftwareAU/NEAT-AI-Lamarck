@@ -2,7 +2,7 @@
 
 ## Summary
 
-`combos::merge_candidate_deltas` now matches synapses by `(fromUUID, toUUID, type)` instead of endpoints alone, so a change to one IF role never overwrites another role's synapse from the same source. Combinations on creatures whose IF neuron takes two roles from one source are now scored instead of being dropped by validation. Closes #328.
+`combos::merge_candidate_deltas` now matches synapses by `(fromUUID, toUUID, type)` instead of endpoints alone, so a change to one IF role never overwrites another role's synapse from the same source. Combinations on creatures whose IF neuron takes two roles from one source are now scored instead of being dropped by validation. The same branch also carries the neat-core v0.40.1 → v0.44.1 pin move and the test changes core's `MEAN` removal and frozen-topology gate forced. Closes #328.
 
 ## Spec
 
@@ -16,6 +16,8 @@
 - The conflict message is unchanged (`synapse {from}->{to} conflict across combo members (at variant {vi})`), as the issue requires. Two members moving different roles of one source are no longer a conflict, because they are different synapses.
 - The `existing.synapse_type = …` copy is gone, because a key match now implies equal types. No Lamarck mutation retypes a synapse in place (`grep 'synapse_type = ' lamarck/src` finds none outside the old merge line). A retyped synapse would merge as a new one.
 - The stack-dampening helpers (`new_synapse_contributor_counts`, `dampen_stacked_new_synapses`) still decide "new" by endpoints. That is separate work, filed as #332 (`idle-task`), and left unchanged here.
+
+- The neat-core pin moves to v0.44.1 (`lamarck/Cargo.toml`, `Cargo.lock`), as `scripts/family-pins.sh` does in the Family Sync job. That job's `cargo test` failed on four tests, so it could not push the pin. Core 0.44.0 deliberately removed the `MEAN` squash (core #978/#982), and 0.44 added a frozen-topology gate to `prune_zero_weight_synapses`. The base decision is followed, not undone: the tests were adapted to it.
 
 ### Undiscoverable Facts
 
@@ -61,7 +63,12 @@ flowchart LR
 - Added `lamarck/src/combos.rs::tests::merge_keeps_same_source_if_branches_when_condition_moves`, `merge_combines_condition_and_branch_moves_on_same_source` and `merge_still_reports_conflict_on_same_role`.
 - Added `lamarck/tests/condition_quantise_paths.rs::a_combination_on_same_source_if_branches_is_scored`, which drives `select_best_with_combinations` end to end.
 - Red on base production code (new tests kept, `combos.rs` code restored from `origin/Develop`): `merge_keeps_…` failed with `input-0->h Some("negative") left: 0 right: 1`. `merge_combines_…` failed with an unexpected conflict `Err`. `a_combination_on_same_source_if_branches_is_scored` failed with `left: 1 right: 2` on `member_indices`, after logging the `IF_CONDITIONS` error. `merge_still_reports_conflict_on_same_role` passed on base: it guards the conflict criterion and is not a reproduction.
-- No existing test assertion was changed; the only edit to existing test code is the `incumbent()` doc comment.
-- `./quality.sh < /dev/null` passed on 38f540d (`All quality checks passed!`), including fmt, clippy `-D warnings`, the full test suite and docs.
+- Pin move and core 0.44 test changes, each against the base's obsolete behaviour:
+  - Deleted `lamarck/src/propagate_layout.rs::tests::mean_output_propagates_blame_to_every_branch`. Obsolete behaviour: a `MEAN` output passes blame to every inward link. Remaining behaviour: `MINIMUM`, `MAXIMUM` and `IF` pass blame to the carrying links only. Covering tests: `lamarck/src/propagate_layout.rs::tests::minimum_output_propagates_blame_to_the_winning_branch` and `maximum_output_propagates_blame_to_the_winning_branch`. Core refuses the name `MEAN` at load (`retired_squash_names_are_rejected` in core).
+  - Edited `lamarck/src/finalise.rs::tests::zero_edge_into_aggregate_is_kept` to use `MINIMUM`, an aggregate that still counts a zero term. The rule it pins (a zero edge into a zero-counting aggregate is kept) is unchanged.
+  - Edited `lamarck/src/finalise.rs::tests::frozen_edge_guard_refuses_and_control_compacts` and `lamarck/src/grafts.rs::tests::refused_finalisation_does_not_retire_the_graft`. Obsolete behaviour: core compacted a creature that carried `frozen` flags, leaving only Lamarck's `FrozenEdges` to refuse. Remaining behaviour: core now declines to compact such a creature, and Lamarck's guard still refuses on its own. Both tests clear the `frozen` flags that core reads, so the guard is still the thing under test. Covering path::test for core's gate: `lamarck/src/finalise.rs::tests::core_frozen_topology_gate_leaves_the_candidate_uncompacted` (new).
+  - Otherwise no existing test assertion was changed; the other edit to existing test code is the `incumbent()` doc comment.
+- Red before the fix: `cargo test --workspace --all-features -- --test-threads=2` with the pin at v0.44.1 failed `finalise::tests::frozen_edge_guard_refuses_and_control_compacts`, `finalise::tests::zero_edge_into_aggregate_is_kept`, `grafts::tests::refused_finalisation_does_not_retire_the_graft` and `propagate_layout::tests::mean_output_propagates_blame_to_every_branch`. After the fix it passes, with 695 library tests.
+- `./quality.sh < /dev/null` passed (`All quality checks passed!`) with the pin at v0.44.1 and the test changes above, including fmt, clippy `-D warnings`, the full test suite and docs.
 
 Not done or not checked: the stack-dampening helpers still key by endpoints (filed as #332). Nothing else.
