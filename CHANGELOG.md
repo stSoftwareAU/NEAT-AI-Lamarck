@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Every candidate path is proven to keep IF conditions on the run grid
+  (Issue #324).** A new integration test drives statistics-weight, random,
+  structural-weaken, a mirrored twin and a follow-up probe through
+  `generate_candidates` and the finaliser, two condition moves through
+  `select_best_with_combinations`, and an untyped structural graft through
+  `replay_grafts`, and checks one shared rule: each IF condition is either the
+  incumbent's or on the grid, and no non-condition weight or bias moved. A
+  negative case shows the rule fails for a candidate that skipped the
+  finaliser. Unit tests cover the zero-bias constant (coefficient 0, no tag)
+  and finite weights for every constant bias, and the run-level test now
+  shows the quantise tag survives reloading the written creature. Synthetic
+  fixtures only; no factor is claimed to win.
+
 - **IF conditions are quantised with a random per-run factor (Issue #320).**
   Each run draws one factor from 0.01, 0.025, 0.05 and 0.10 on a salted seed
   stream (mirroring NEAT-AI-Forests, as NEAT-AI-core has no shared helper yet;
@@ -168,7 +181,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Files mode refuses validation creatures that duplicate each other (same
   fingerprint) and refuses to run without an explicit `OUT_DIR`. Reproduce with
   `cargo run --release --example local_rules_bench`; the method, protocol and
-  results are in [`docs/local-rules.md`](docs/local-rules.md).
+  results were in `docs/local-rules.md` (since removed).
 - **Opt-in offline easy-record skipping experiment (Issue #267).** Adds
   `lamarck/src/record_skip/` (difficulty EWMA schedule with rare-stratum
   protection and revisits, matched random-skip control, paired bootstrap
@@ -426,6 +439,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pins the uuid contract across the trait move.
 
 ### Removed
+
+- **The local-rules and easy-record skipping experiments (Issues #268, #267).**
+  Both were opt-in, offline harnesses that nothing in `run_optimisation` or the
+  CLI called, and both recorded a negative synthetic result: the sparse
+  symbolic local update rules lost to sparse backprop at every step count once
+  the meta-search was counted (overall verdict `negative`), and no easy-skip arm
+  beat matched random skipping under the rare-stratum guard, or full data.
+  Deleted: `lamarck/src/local_rules/`, `lamarck/src/record_skip/`, the
+  `local_rules_bench` and `record_skip_bench` examples, their integration tests,
+  `docs/local-rules.md`, `docs/easy-record-skipping.md` and their evidence under
+  `docs/evidence/`. The Added entries for #268 and #267 above keep the
+  findings; the deleted docs are in git history.
 
 - `AggregateKind`, `AggregateNeuron`, `PropagateLayout::aggregates` and
   `PropagateLayout::linearise_aggregates`; neat-core owns aggregate selection.
