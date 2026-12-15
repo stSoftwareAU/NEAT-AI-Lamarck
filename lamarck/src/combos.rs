@@ -330,6 +330,9 @@ impl StackDampenReport {
 
 /// Count how many `variants` each contribute ≥1 new synapse into each target.
 ///
+/// "New" means absent from `base` by the merge's `synapse_key` (source, target
+/// and IF role), so a new role from an existing source counts (#332).
+///
 /// Used so [`dampen_stacked_new_synapses`] scales by combo-member stacking, not
 /// by how many edges a single multi-synapse candidate already carries (e.g. a
 /// two-source neuron bridge).
@@ -337,17 +340,13 @@ pub fn new_synapse_contributor_counts(
     base: &CreatureExport,
     variants: &[&CreatureExport],
 ) -> BTreeMap<String, usize> {
-    let base_keys: BTreeSet<(String, String)> = base
-        .synapses
-        .iter()
-        .map(|s| (s.from_uuid.clone(), s.to_uuid.clone()))
-        .collect();
+    let base_keys: BTreeSet<(&str, &str, Option<&str>)> =
+        base.synapses.iter().map(synapse_key).collect();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for variant in variants {
         let mut targets = BTreeSet::new();
         for s in &variant.synapses {
-            let key = (s.from_uuid.clone(), s.to_uuid.clone());
-            if base_keys.contains(&key) {
+            if base_keys.contains(&synapse_key(s)) {
                 continue;
             }
             targets.insert(s.to_uuid.clone());
@@ -363,25 +362,22 @@ pub fn new_synapse_contributor_counts(
 ///
 /// `contributor_counts` maps `to_uuid →` number of combo members that added at
 /// least one new synapse into that target (see [`new_synapse_contributor_counts`]).
-/// Only edges absent from `base` are scaled. Bias tweaks and existing-edge
-/// weight changes are untouched. Targets with `k <= 1` (or missing from the
-/// map) are left alone.
+/// Only edges absent from `base` by the merge's `synapse_key` (source, target
+/// and IF role) are scaled, so a new role from an existing source is dampened
+/// (#332). Bias tweaks and existing-edge weight changes are untouched. Targets
+/// with `k <= 1` (or missing from the map) are left alone.
 pub fn dampen_stacked_new_synapses(
     base: &CreatureExport,
     creature: &mut CreatureExport,
     contributor_counts: &BTreeMap<String, usize>,
 ) -> StackDampenReport {
-    let base_keys: BTreeSet<(String, String)> = base
-        .synapses
-        .iter()
-        .map(|s| (s.from_uuid.clone(), s.to_uuid.clone()))
-        .collect();
+    let base_keys: BTreeSet<(&str, &str, Option<&str>)> =
+        base.synapses.iter().map(synapse_key).collect();
 
     // to_uuid -> indices of new synapses in `creature.synapses`.
     let mut by_target: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, s) in creature.synapses.iter().enumerate() {
-        let key = (s.from_uuid.clone(), s.to_uuid.clone());
-        if base_keys.contains(&key) {
+        if base_keys.contains(&synapse_key(s)) {
             continue;
         }
         by_target.entry(s.to_uuid.clone()).or_default().push(i);
@@ -1752,5 +1748,56 @@ mod tests {
             err,
             "synapse input-0->h conflict across combo members (at variant 1)"
         );
+    }
+
+    #[test]
+    #[allow(clippy::needless_update)]
+    fn dampen_counts_new_if_roles_from_an_existing_source() {
+        let base = parse_creature_json(
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+                {"type":"output","uuid":"o","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h","weight":0.5,"type":"condition"},
+                {"fromUUID":"h","toUUID":"o","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let mut a = base.clone();
+        a.synapses.push(SynapseExport {
+            from_uuid: "input-0".into(),
+            to_uuid: "h".into(),
+            weight: 0.05,
+            synapse_type: Some("positive".into()),
+            ..Default::default()
+        });
+        let mut b = base.clone();
+        b.synapses.push(SynapseExport {
+            from_uuid: "input-0".into(),
+            to_uuid: "h".into(),
+            weight: 0.08,
+            synapse_type: Some("negative".into()),
+            ..Default::default()
+        });
+        let mut merged = merge_candidate_deltas(&base, &[&a, &b]).unwrap();
+        let contributors = new_synapse_contributor_counts(&base, &[&a, &b]);
+        assert_eq!(contributors.get("h").copied(), Some(2));
+        let report = dampen_stacked_new_synapses(&base, &mut merged, &contributors);
+        assert_eq!(report.targets.len(), 1);
+        assert_eq!(report.targets[0].to_uuid, "h");
+        assert_eq!(report.targets[0].k, 2);
+        assert!((report.targets[0].weight_abs_sum_before - 0.13).abs() < 1e-12);
+        let scale = stack_dampen_scale(2);
+        assert!(
+            (weight_of(&merged, "input-0", "h", Some("positive")) - 0.05 * scale).abs() < 1e-12
+        );
+        assert!(
+            (weight_of(&merged, "input-0", "h", Some("negative")) - 0.08 * scale).abs() < 1e-12
+        );
+        assert_eq!(weight_of(&merged, "input-0", "h", Some("condition")), 0.5);
     }
 }
