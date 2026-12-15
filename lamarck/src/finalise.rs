@@ -22,6 +22,11 @@
 //! core. Zero edges core would already prune from the incumbent are
 //! pre-existing clutter and never trigger compaction (issue #297).
 //!
+//! Quantisation of new or changed IF conditions onto the run's grid (issue
+//! #320) also happens here, first, so the quantised creature is the one that
+//! is fingerprinted, cached, scored and promoted. A candidate that changes no
+//! effective IF condition is untouched by it.
+//!
 //! Near-zero weights that are not exactly `±0.0` are not this module's concern:
 //! score-gated near-zero pruning belongs to neat-core #895.
 
@@ -30,6 +35,7 @@ use std::collections::HashSet;
 use neat_core::{CreatureExport, cleanup_creature, prune_zero_weight_synapses};
 
 use crate::candidates::{Candidate, candidate_fingerprint};
+use crate::condition_quantise::{IncumbentConditions, QuantisePolicy, quantise_against};
 use crate::neutral_prune::{FrozenEdges, FrozenRefit};
 
 type EdgeKey = (String, String, Option<String>);
@@ -40,6 +46,9 @@ pub enum Finalised {
     /// The candidate carries no exact-zero edge that is new or required in the
     /// incumbent, or core keeps every one it carries: emit as built.
     Kept,
+    /// An effective IF condition was moved onto the run's grid (issue #320);
+    /// no zero compaction was needed.
+    Quantised(CreatureExport),
     /// Core pruned the redundant zero edges and cleaned up what they stranded.
     Compacted(CreatureExport),
     /// Once finalised the candidate is the incumbent again: nothing to score.
@@ -54,6 +63,8 @@ pub enum Finalised {
 pub struct FinaliseTally {
     /// Candidates emitted as built.
     pub kept: usize,
+    /// Candidates whose IF conditions were moved onto the run's grid.
+    pub quantised: usize,
     /// Candidates rewritten by neat-core.
     pub compacted: usize,
     /// Candidates that collapsed back to the incumbent.
@@ -66,6 +77,9 @@ pub struct FinaliseTally {
 pub struct Finaliser<'a> {
     incumbent: &'a CreatureExport,
     frozen: &'a FrozenEdges,
+    quantise_factor: f64,
+    /// The incumbent's IF conditions, indexed once for the whole batch.
+    incumbent_conditions: IncumbentConditions,
     incumbent_uuids: HashSet<String>,
     /// Incumbent exact-zero edges core would prune from it (pre-existing clutter).
     incumbent_zero_edges: HashSet<EdgeKey>,
@@ -83,7 +97,11 @@ impl<'a> Finaliser<'a> {
     /// ones core would prune from it) never trigger compaction; the zero edges
     /// core keeps as required still do, since a completed edit can make them
     /// redundant.
-    pub fn new(incumbent: &'a CreatureExport, frozen: &'a FrozenEdges) -> Self {
+    pub fn new(
+        incumbent: &'a CreatureExport,
+        frozen: &'a FrozenEdges,
+        quantise: QuantisePolicy,
+    ) -> Self {
         let incumbent_uuids = incumbent.neurons.iter().map(|n| n.uuid.clone()).collect();
         let mut incumbent_zero_edges: HashSet<EdgeKey> = incumbent
             .synapses
@@ -107,6 +125,8 @@ impl<'a> Finaliser<'a> {
         Self {
             incumbent,
             frozen,
+            quantise_factor: quantise.factor,
+            incumbent_conditions: IncumbentConditions::new(incumbent),
             incumbent_uuids,
             incumbent_zero_edges,
             incumbent_fingerprint: None,
@@ -136,6 +156,7 @@ impl<'a> Finaliser<'a> {
         let outcome = self.decide(candidate, refit);
         match &outcome {
             Finalised::Kept => self.tally.kept += 1,
+            Finalised::Quantised(_) => self.tally.quantised += 1,
             Finalised::Compacted(_) => self.tally.compacted += 1,
             Finalised::Pointless => self.tally.pointless += 1,
             Finalised::Refused(_) => self.tally.refused += 1,
@@ -144,6 +165,16 @@ impl<'a> Finaliser<'a> {
     }
 
     fn decide(&mut self, candidate: &CreatureExport, refit: Option<&FrozenRefit>) -> Finalised {
+        // Quantise first (issue #320); everything below judges the result.
+        let quantised = quantise_against(
+            &self.incumbent_conditions,
+            candidate,
+            self.quantise_factor,
+            self.frozen,
+        )
+        .map(|o| o.creature);
+        let was_quantised = quantised.is_some();
+        let candidate = quantised.as_ref().unwrap_or(candidate);
         if let Some(reason) = self.frozen.breach(self.incumbent, candidate, refit) {
             return Finalised::Refused(reason);
         }
@@ -157,7 +188,7 @@ impl<'a> Finaliser<'a> {
                 ))
         });
         if !introduces_zero {
-            return Finalised::Kept;
+            return self.settle_uncompacted(candidate, was_quantised);
         }
 
         let pruned = prune_zero_weight_synapses(candidate);
@@ -165,7 +196,7 @@ impl<'a> Finaliser<'a> {
             return Finalised::Refused("candidate carries a non-finite weight".to_string());
         }
         if pruned.removed_zero_synapses == 0 {
-            return Finalised::Kept;
+            return self.settle_uncompacted(candidate, was_quantised);
         }
 
         let cleaned = match cleanup_creature(&pruned.creature) {
@@ -190,22 +221,42 @@ impl<'a> Finaliser<'a> {
             return Finalised::Refused(e);
         }
 
-        let fingerprint = candidate_fingerprint(&self.incumbent_uuids, &out);
+        if self.is_incumbent(&out) {
+            return Finalised::Pointless;
+        }
+        Finalised::Compacted(out)
+    }
+
+    /// Whether `creature` fingerprints as the incumbent or its canonical form.
+    fn is_incumbent(&mut self, creature: &CreatureExport) -> bool {
+        let fingerprint = candidate_fingerprint(&self.incumbent_uuids, creature);
         let incumbent_fp = *self
             .incumbent_fingerprint
             .get_or_insert_with(|| candidate_fingerprint(&self.incumbent_uuids, self.incumbent));
         if fingerprint == incumbent_fp {
-            return Finalised::Pointless;
+            return true;
         }
         let canonical_fp = *self.canonical_fingerprint.get_or_insert_with(|| {
             cleanup_creature(&prune_zero_weight_synapses(self.incumbent).creature)
                 .ok()
                 .map(|c| candidate_fingerprint(&self.incumbent_uuids, &c.creature))
         });
-        if canonical_fp == Some(fingerprint) {
+        canonical_fp == Some(fingerprint)
+    }
+
+    /// No compaction happened: a candidate as built is `Kept`; a quantised one
+    /// is validated and judged against the incumbent before it is emitted.
+    fn settle_uncompacted(&mut self, candidate: &CreatureExport, was_quantised: bool) -> Finalised {
+        if !was_quantised {
+            return Finalised::Kept;
+        }
+        if let Err(e) = crate::validate::validate_creature(candidate, "finalise") {
+            return Finalised::Refused(e);
+        }
+        if self.is_incumbent(candidate) {
             return Finalised::Pointless;
         }
-        Finalised::Compacted(out)
+        Finalised::Quantised(candidate.clone())
     }
 
     /// Finalise every candidate: kept pass through, compacted replace their
@@ -213,10 +264,17 @@ impl<'a> Finaliser<'a> {
     /// Order of survivors is preserved.
     pub fn finalise_candidates(&mut self, candidates: Vec<Candidate>) -> Vec<Candidate> {
         let mut out = Vec::with_capacity(candidates.len());
+        // Rewritten survivors that quantise or compact to one creature are
+        // one candidate; only rewritten ones are fingerprinted.
+        let mut rewritten: HashSet<u64> = HashSet::new();
         for mut candidate in candidates {
             match self.finalise(&candidate.creature) {
                 Finalised::Kept => out.push(candidate),
-                Finalised::Compacted(creature) => {
+                Finalised::Quantised(creature) | Finalised::Compacted(creature) => {
+                    let fp = candidate_fingerprint(&self.incumbent_uuids, &creature);
+                    if !rewritten.insert(fp) {
+                        continue;
+                    }
                     candidate.creature = creature;
                     out.push(candidate);
                 }
@@ -239,7 +297,7 @@ impl<'a> Finaliser<'a> {
     ) -> Option<CreatureExport> {
         match self.finalise(candidate) {
             Finalised::Kept => Some(candidate.clone()),
-            Finalised::Compacted(creature) => Some(creature),
+            Finalised::Quantised(creature) | Finalised::Compacted(creature) => Some(creature),
             Finalised::Pointless => None,
             Finalised::Refused(reason) => {
                 crate::log::warn(&format!("{context}: {reason}"));
@@ -257,15 +315,16 @@ impl<'a> Finaliser<'a> {
     /// pointless or refused.
     pub fn summary(&self) -> Option<String> {
         let t = self.tally;
-        if t.compacted + t.pointless + t.refused == 0 {
+        if t.quantised + t.compacted + t.pointless + t.refused == 0 {
             return None;
         }
         Some(format!(
-            "finalise: {} compacted, {} pointless, {} refused of {}",
+            "finalise: {} quantised, {} compacted, {} pointless, {} refused of {}",
+            t.quantised,
             t.compacted,
             t.pointless,
             t.refused,
-            t.kept + t.compacted + t.pointless + t.refused
+            t.kept + t.quantised + t.compacted + t.pointless + t.refused
         ))
     }
 }
@@ -315,6 +374,10 @@ mod tests {
             .map(|s| s.weight)
     }
 
+    fn policy() -> QuantisePolicy {
+        QuantisePolicy::set(0.05)
+    }
+
     fn no_frozen() -> FrozenEdges {
         FrozenEdges::default()
     }
@@ -349,7 +412,7 @@ mod tests {
     fn signed_zero_edge_alone_is_pointless() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let plus = with(&[syn("input-1", "h1", "0.0")], "1.0");
         let minus = with(&[syn("input-1", "h1", "-0.0")], "1.0");
         assert!(minus.synapses[2].weight.is_sign_negative());
@@ -358,6 +421,7 @@ mod tests {
         assert_eq!(
             f.tally(),
             FinaliseTally {
+                quantised: 0,
                 kept: 0,
                 compacted: 0,
                 pointless: 2,
@@ -370,7 +434,7 @@ mod tests {
     fn zero_edge_plus_real_change_is_compacted() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let cand = with(&[syn("input-1", "h1", "0.0")], "1.5");
         let Finalised::Compacted(out) = f.finalise(&cand) else {
             panic!("expected Compacted");
@@ -385,7 +449,7 @@ mod tests {
     fn cancelled_weight_is_compacted() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let mut cand = with(&[syn("input-1", "h1", "0.25")], "1.5");
         cand.synapses[2].weight = 0.5 + (-0.5);
         assert_eq!(cand.synapses[2].weight, 0.0);
@@ -401,7 +465,7 @@ mod tests {
     fn tiny_nonzero_weights_are_kept() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let underflow = with(&[syn("input-1", "h1", "1e-50")], "1.0");
         assert!(underflow.synapses[2].weight != 0.0);
         assert!(underflow.synapses[2].weight as f32 == 0.0);
@@ -409,6 +473,128 @@ mod tests {
         assert_eq!(f.finalise(&underflow), Finalised::Kept);
         assert_eq!(f.finalise(&small), Finalised::Kept);
         assert_eq!(f.tally().kept, 2);
+    }
+
+    const IF_H1: &str = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"IF"}"#;
+
+    fn typed_syn(from: &str, kind: &str, w: &str) -> String {
+        format!(r#"{{"fromUUID":"{from}","toUUID":"h1","weight":{w},"type":"{kind}"}}"#)
+    }
+
+    /// IF neuron with conditions on the 0.05 grid; `cond` and `positive` set
+    /// the second condition and the positive-branch weight. Conditions are
+    /// judged normalised by the largest coefficient (input-0, fixed at 1.0).
+    fn if_creature(cond: &str, positive: &str) -> CreatureExport {
+        let s = vec![
+            typed_syn("input-0", "condition", "1.0"),
+            typed_syn("input-0", "negative", "1.0"),
+            typed_syn("input-0", "positive", positive),
+            typed_syn("input-1", "condition", cond),
+            syn("h1", "o1", "1.0"),
+        ];
+        parse_creature_json(&json(&[IF_H1, O1], &s, "")).unwrap()
+    }
+
+    fn typed_weight(c: &CreatureExport, from: &str, kind: &str) -> f64 {
+        c.synapses
+            .iter()
+            .find(|s| s.from_uuid == from && s.synapse_type.as_deref() == Some(kind))
+            .map(|s| s.weight)
+            .unwrap()
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn changed_if_condition_is_quantised_onto_the_grid() {
+        let inc = if_creature("0.5", "1.0");
+        let cand = if_creature("0.53", "1.37");
+        let frozen = no_frozen();
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        let Finalised::Quantised(out) = f.finalise(&cand) else {
+            panic!("expected Quantised");
+        };
+        assert!(close(typed_weight(&out, "input-0", "condition"), 1.0));
+        assert!(close(typed_weight(&out, "input-1", "condition"), 0.55));
+        assert_eq!(typed_weight(&out, "input-0", "positive"), 1.37);
+        assert_eq!(f.tally().quantised, 1);
+    }
+
+    #[test]
+    fn positive_branch_change_alone_is_kept() {
+        let inc = if_creature("0.5", "1.0");
+        let cand = if_creature("0.5", "1.37");
+        let frozen = no_frozen();
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        assert_eq!(f.finalise(&cand), Finalised::Kept);
+    }
+
+    #[test]
+    fn candidates_quantising_to_one_creature_yield_one_survivor() {
+        let inc = if_creature("0.5", "1.0");
+        let frozen = no_frozen();
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        let out = f.finalise_candidates(vec![
+            candidate(if_creature("0.53", "1.0"), "a"),
+            candidate(if_creature("0.52", "1.0"), "b"),
+        ]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].provenance.mutation, "a");
+        assert!(close(
+            typed_weight(&out[0].creature, "input-1", "condition"),
+            0.55
+        ));
+    }
+
+    #[test]
+    fn mutation_rounding_back_to_the_incumbent_moves_to_a_neighbour() {
+        let inc = if_creature("0.5", "1.0");
+        let cand = if_creature("0.51", "1.0");
+        let frozen = no_frozen();
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        let Finalised::Quantised(out) = f.finalise(&cand) else {
+            panic!("expected Quantised, not Pointless");
+        };
+        assert!(close(typed_weight(&out, "input-1", "condition"), 0.55));
+    }
+
+    /// IF neuron `h1` with conditions on input-0, input-1 and a constant `c1`
+    /// (bias 1.0) whose weight is a threshold term below half a grid step.
+    fn if_with_small_threshold(w1: &str) -> CreatureExport {
+        const C1: &str = r#"{"type":"constant","uuid":"c1","bias":1.0}"#;
+        let s = vec![
+            typed_syn("input-0", "condition", "1.0"),
+            typed_syn("input-0", "negative", "1.0"),
+            typed_syn("input-0", "positive", "1.0"),
+            typed_syn("input-1", "condition", w1),
+            typed_syn("c1", "condition", "0.01"),
+            syn("h1", "o1", "1.0"),
+        ];
+        parse_creature_json(&json(&[C1, IF_H1, O1], &s, "")).unwrap()
+    }
+
+    #[test]
+    fn frozen_if_neuron_with_a_small_term_is_quantised_not_refused() {
+        let inc = if_with_small_threshold("-0.35");
+        let cand = if_with_small_threshold("-0.42");
+        let text = r#"{"neurons":[{"uuid":"h1","frozen":true}]}"#;
+        let frozen = FrozenEdges::from_creature_json(text);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        let outcome = f.finalise(&cand);
+        let Finalised::Quantised(out) = outcome else {
+            panic!(
+                "a frozen IF neuron must not turn a scoreable candidate into a refusal: {outcome:?}"
+            );
+        };
+        assert!(close(typed_weight(&out, "input-1", "condition"), -0.40));
+        // The small term keeps the smallest non-zero grid value, not an exact zero.
+        assert!(close(typed_weight(&out, "c1", "condition"), 0.05));
+        // Without frozen structure the same term is zeroed and compacted away.
+        let none = no_frozen();
+        let mut f = Finaliser::new(&inc, &none, policy());
+        assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
     }
 
     fn orphan(h1_o1: &str) -> CreatureExport {
@@ -425,7 +611,7 @@ mod tests {
     fn orphan_cascade_is_pointless_or_compacted() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&orphan("1.0")), Finalised::Pointless);
         let Finalised::Compacted(out) = f.finalise(&orphan("1.5")) else {
             panic!("expected Compacted");
@@ -444,7 +630,7 @@ mod tests {
     fn compaction_leaves_predictions_bit_identical() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let cand = orphan("1.5");
         let Finalised::Compacted(out) = f.finalise(&cand) else {
             panic!("expected Compacted");
@@ -462,7 +648,7 @@ mod tests {
         s.push(syn("input-1", "h1", "0.0"));
         let cand = parse_creature_json(&json(&[mean, O1], &s, "")).unwrap();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&cand), Finalised::Kept);
     }
 
@@ -482,7 +668,7 @@ mod tests {
         s.push(typed("input-1", "negative", "0.0"));
         let cand = parse_creature_json(&json(&[if_neuron, O1], &s, "")).unwrap();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&cand), Finalised::Kept);
     }
 
@@ -508,13 +694,13 @@ mod tests {
             c
         };
         let frozen = FrozenEdges::from_creature_json(&text);
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         match f.finalise(&cand) {
             Finalised::Refused(reason) => assert!(reason.contains("frozen"), "{reason}"),
             other => panic!("expected Refused, got {other:?}"),
         }
         let none = no_frozen();
-        let mut f = Finaliser::new(&inc, &none);
+        let mut f = Finaliser::new(&inc, &none, policy());
         assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
     }
 
@@ -526,7 +712,7 @@ mod tests {
         let mut cand = inc.clone();
         cand.synapses[1].weight = 1.25;
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&cand), Finalised::Kept);
         assert_eq!(f.summary(), None);
     }
@@ -540,7 +726,7 @@ mod tests {
         cand_syn.push(syn("input-0", "o1", "0.5"));
         let cand = parse_creature_json(&json(&[H1, O1], &cand_syn, "")).unwrap();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let Finalised::Compacted(out) = f.finalise(&cand) else {
             panic!("expected Compacted");
         };
@@ -568,7 +754,7 @@ mod tests {
         let cand = parse_creature_json(&json(&[H1, O1], &s, memetic)).unwrap();
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let Finalised::Compacted(out) = f.finalise(&cand) else {
             panic!("expected Compacted");
         };
@@ -586,7 +772,7 @@ mod tests {
     fn finalising_twice_is_idempotent() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let cand = with(&[syn("input-1", "h1", "0.0")], "1.5");
         let Finalised::Compacted(out) = f.finalise(&cand) else {
             panic!("expected Compacted");
@@ -598,7 +784,7 @@ mod tests {
     fn clean_batch_never_reaches_core() {
         let inc = incumbent();
         let frozen = no_frozen();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let batch: Vec<Candidate> = (0..20)
             .map(|i| candidate(with(&[], &format!("{}", 1.0 + f64::from(i) * 0.1)), "w"))
             .collect();
@@ -607,6 +793,7 @@ mod tests {
         assert_eq!(
             f.tally(),
             FinaliseTally {
+                quantised: 0,
                 kept: 20,
                 compacted: 0,
                 pointless: 0,
@@ -628,7 +815,7 @@ mod tests {
         );
         let inc = parse_creature_json(&text).unwrap();
         let frozen = FrozenEdges::from_creature_json(&text);
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
 
         let new_zero = || syn("input-1", "h1", "0.0");
         let pointless = with(&[new_zero()], "1.0");
@@ -652,6 +839,7 @@ mod tests {
         assert_eq!(
             f.tally(),
             FinaliseTally {
+                quantised: 0,
                 kept: 1,
                 compacted: 1,
                 pointless: 1,
@@ -660,7 +848,7 @@ mod tests {
         );
         assert_eq!(
             f.summary().as_deref(),
-            Some("finalise: 1 compacted, 1 pointless, 1 refused of 4")
+            Some("finalise: 0 quantised, 1 compacted, 1 pointless, 1 refused of 4")
         );
     }
 
@@ -688,22 +876,28 @@ mod tests {
     /// kept (the control) without it.
     fn assert_refused_with_control(cand: &CreatureExport, needle: &str) {
         let (inc, frozen) = contract();
-        match Finaliser::new(&inc, &frozen).finalise(cand) {
+        match Finaliser::new(&inc, &frozen, policy()).finalise(cand) {
             Finalised::Refused(reason) => assert!(reason.contains(needle), "{reason}"),
             other => panic!("expected Refused({needle}), got {other:?}"),
         }
         let none = no_frozen();
-        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+        assert_eq!(
+            Finaliser::new(&inc, &none, policy()).finalise(cand),
+            Finalised::Kept
+        );
     }
 
     fn assert_kept_with_control(cand: &CreatureExport) {
         let (inc, frozen) = contract();
         assert_eq!(
-            Finaliser::new(&inc, &frozen).finalise(cand),
+            Finaliser::new(&inc, &frozen, policy()).finalise(cand),
             Finalised::Kept
         );
         let none = no_frozen();
-        assert_eq!(Finaliser::new(&inc, &none).finalise(cand), Finalised::Kept);
+        assert_eq!(
+            Finaliser::new(&inc, &none, policy()).finalise(cand),
+            Finalised::Kept
+        );
     }
 
     #[test]
@@ -777,7 +971,7 @@ mod tests {
 
     fn refit_outcome(cand: &CreatureExport, r: &FrozenRefit) -> Finalised {
         let (inc, frozen) = contract();
-        Finaliser::new(&inc, &frozen).finalise_refit(cand, r)
+        Finaliser::new(&inc, &frozen, policy()).finalise_refit(cand, r)
     }
 
     fn assert_refit_refused(cand: &CreatureExport, r: &FrozenRefit, needle: &str) {
@@ -801,7 +995,7 @@ mod tests {
         assert_refused_with_control(&bias, "outside an explicit refit");
         // The same refusal on the batch path production uses.
         let (inc, frozen) = contract();
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         assert!(
             f.finalise_candidates(vec![candidate(weight, "w"), candidate(bias, "b")])
                 .is_empty()
@@ -879,7 +1073,7 @@ mod tests {
         both.neurons[0].bias = 0.25;
         let mut b = inc.clone();
         b.neurons[0].bias = -0.5;
-        let mut f = Finaliser::new(&inc, &frozen);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
         let outcomes = [
             f.finalise_refit(&a, &refit(weight_target(), 0.75)),
             f.finalise_refit(&both, &refit(weight_target(), 0.9)),

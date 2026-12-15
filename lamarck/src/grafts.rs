@@ -609,6 +609,8 @@ pub struct GraftReplayRequest<'a> {
     pub baseline_hint: Option<&'a ScoreResult>,
     /// Frozen edges the finaliser must never remove.
     pub frozen: &'a crate::neutral_prune::FrozenEdges,
+    /// Per-run IF-condition quantisation policy (issue #320).
+    pub quantise: crate::condition_quantise::QuantisePolicy,
 }
 
 /// Outcome of building one single-graft candidate.
@@ -631,7 +633,7 @@ fn build_single(
     let applied = apply_graft(host, graft)?;
     Ok(match finaliser.finalise(&applied) {
         Finalised::Kept => SingleBuild::Emit(applied),
-        Finalised::Compacted(c) => SingleBuild::Emit(c),
+        Finalised::Quantised(c) | Finalised::Compacted(c) => SingleBuild::Emit(c),
         Finalised::Pointless => SingleBuild::Redundant,
         Finalised::Refused(r) => SingleBuild::Refused(r),
     })
@@ -692,8 +694,9 @@ pub fn replay_grafts(
         min_improvement,
         baseline_hint,
         frozen,
+        quantise,
     } = request;
-    let mut finaliser = crate::finalise::Finaliser::new(host, frozen);
+    let mut finaliser = crate::finalise::Finaliser::new(host, frozen, quantise);
     let mut scorer_successes = 0u64;
     let mut scorer_failures = 0u64;
 
@@ -1238,6 +1241,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1278,6 +1282,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen,
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1486,6 +1491,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1586,6 +1592,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1631,6 +1638,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1714,6 +1722,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1795,6 +1804,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1849,6 +1859,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1896,6 +1907,7 @@ mod tests {
                 min_improvement: 1e-6,
                 baseline_hint: None,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .expect_err("work_dir as file should fail");
