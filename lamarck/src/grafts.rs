@@ -1558,14 +1558,30 @@ mod tests {
             store
         };
 
+        // `neat-core` 0.44 declines to compact a creature that carries `frozen`
+        // flags, which would return `Kept` before Lamarck's guard is reached.
+        // Clear the flags core reads, so compaction reaches the guard under
+        // test, while `frozen` (parsed from the original JSON) stays intact.
+        let mut unflagged = host.clone();
+        for n in &mut unflagged.neurons {
+            n.frozen = None;
+        }
+        for s in &mut unflagged.synapses {
+            s.frozen = None;
+        }
+
+        // Guarded: Lamarck's frozen set refuses the finalisation, so the zero
+        // graft is kept in the store rather than retired.
         let dir = tempdir().unwrap();
-        let (result, _) = replay_with(dir.path(), &host, make_store(), &frozen);
+        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &frozen);
         assert!(result.store.retired.is_empty());
         assert!(result.store.get("edge:input-0->o1").is_some());
 
+        // The control: with Lamarck's frozen set empty nothing guards the
+        // frozen edge, so the zero graft is retired.
         let dir = tempdir().unwrap();
         let none = crate::neutral_prune::FrozenEdges::default();
-        let (result, _) = replay_with(dir.path(), &host, make_store(), &none);
+        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &none);
         assert_eq!(result.store.retired.len(), 1);
         assert_eq!(result.store.retired[0].reason, "redundant-zero");
     }

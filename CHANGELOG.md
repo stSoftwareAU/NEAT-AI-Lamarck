@@ -345,6 +345,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **neat-core pin moves to v0.44.1, which removes the `MEAN` squash.** The
+  family-sync job moved the pin from v0.40.1 and its `cargo test` run failed
+  on four tests. The `MEAN` backprop test is deleted, because core no longer
+  has the squash. The zero-edge-into-aggregate finaliser test now uses
+  `MINIMUM`. Core 0.44 declines to compact a creature that carries `frozen`
+  flags, so the two frozen-edge guard tests clear those flags to keep
+  exercising Lamarck's own guard. A new test pins core's gate. The README's
+  aggregate section no longer lists `MEAN`.
 - **Adopt neat-core's shared IF-condition quantisation helpers (Issue #326).**
   The neat-core pin moves to v0.44.1. `FACTORS`, `SCHEME`, `validate_factor`,
   `round_to_grid`, `on_grid`, `condition_terms` and `normalised_condition` in
@@ -509,6 +517,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Combination merge keeps each IF role's synapse (Issue #328).** The merge
+  keys synapses by `(fromUUID, toUUID, type)`, so a change to one role never
+  overwrites another role's synapse from the same source, and combinations on
+  such creatures are scored instead of being skipped by validation.
 - **Frozen neurons and synapses stay in place (Issue #318).** Every creature
   sent to the scorer (candidates, follow-ups, neutral-prune removals, combos
   and graft replays) now passes a frozen-contract check in the finaliser,

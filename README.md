@@ -824,14 +824,15 @@ signal, never an invented `expected_hidden - actual_hidden`.
 #### Aggregate neurons (MINIMUM / MAXIMUM / IF)
 
 A neuron's *squash* is its activation ("squashing") function — `TANH` on a
-typical hidden neuron; `MINIMUM`, `MAXIMUM` and `IF` are squashes too. neat-core v0.44 rejects the
-`MEAN` squash on load (neat-core #977).
+typical hidden neuron; `MINIMUM`, `MAXIMUM` and `IF` are squashes too.
 
 Lamarck passes each synapse's role (condition / positive / negative / standard)
 to neat-core's `propagate_topological_loop_with_roles` (neat-core #929). For
 each record the loop presents an aggregate neuron as an `IDENTITY` sum over
 exactly the links that produced that record's activation (issue #83 moved into
-neat-core).
+neat-core). The `MEAN` squash no longer exists in neat-core (removed in
+0.44.0; neat-core v0.44 rejects it on load, neat-core #977), so there is no
+every-link case.
 
 ```mermaid
 flowchart LR
