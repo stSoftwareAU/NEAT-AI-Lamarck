@@ -678,19 +678,25 @@ mod tests {
         json(&[H1, O1], &s, "")
     }
 
+    /// Frozen incumbent plus an edit that leaves a redundant zero edge to compact.
+    fn frozen_candidate(inc: &CreatureExport) -> CreatureExport {
+        let mut c = inc.clone();
+        c.synapses[1].weight = 1.5;
+        c.synapses.push(neat_core::SynapseExport {
+            weight: 0.0,
+            ..c.synapses[0].clone()
+        });
+        c.synapses[3].from_uuid = "input-1".to_string();
+        c.synapses[3].to_uuid = "h1".to_string();
+        c
+    }
+
     #[test]
     fn frozen_edge_guard_refuses_and_control_compacts() {
         let text = frozen_incumbent_json();
         let inc = parse_creature_json(&text).unwrap();
         let cand = {
-            let mut c = inc.clone();
-            c.synapses[1].weight = 1.5;
-            c.synapses.push(neat_core::SynapseExport {
-                weight: 0.0,
-                ..c.synapses[0].clone()
-            });
-            c.synapses[3].from_uuid = "input-1".to_string();
-            c.synapses[3].to_uuid = "h1".to_string();
+            let mut c = frozen_candidate(&inc);
             // Core #964 leaves a frozen-flagged creature's zero edges whole, so the
             // candidate carries no flags and Lamarck's own `FrozenEdges` guard
             // (built from the incumbent JSON) is what refuses.
@@ -711,6 +717,22 @@ mod tests {
         let none = no_frozen();
         let mut f = Finaliser::new(&inc, &none, policy());
         assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
+    }
+
+    // Pins the production case since neat-core #964: a candidate cloned from a
+    // frozen-flagged incumbent keeps its flags, and core leaves it whole.
+    #[test]
+    fn frozen_flagged_candidate_is_left_whole_by_core() {
+        let text = frozen_incumbent_json();
+        let inc = parse_creature_json(&text).unwrap();
+        let cand = frozen_candidate(&inc);
+        let frozen = FrozenEdges::from_creature_json(&text);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        assert_eq!(f.finalise(&cand), Finalised::Kept);
+        assert_eq!(weight(&cand, "input-1", "o1"), Some(0.0));
+        let none = no_frozen();
+        let mut f = Finaliser::new(&inc, &none, policy());
+        assert_eq!(f.finalise(&cand), Finalised::Kept);
     }
 
     #[test]

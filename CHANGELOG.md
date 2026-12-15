@@ -349,17 +349,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The neat-core pin moves to v0.44.1. `FACTORS`, `SCHEME`, `validate_factor`,
   `round_to_grid`, `on_grid`, `condition_terms` and `normalised_condition` in
   `condition_quantise` are now re-exports of neat-core items instead of local
-  copies. Behaviour is unchanged: the same grid points, tags and seed to
-  factor draw, the last pinned by `resolve_draws_pinned_factors_for_fixed_seeds`.
+  copies. Quantisation behaviour is unchanged: the same grid points, tags and
+  seed to factor draw, the last pinned by
+  `resolve_draws_pinned_factors_for_fixed_seeds`.
   An invalid `--quantise-factor` error now reads
   `--quantise-factor: <core's reason>`.
 
   The v0.44.1 pin also brings neat-core #977 (the `MEAN` squash is rejected on
   load; Lamarck's `MEAN` backprop test is removed and the README aggregate
-  section updated) and neat-core #964 (`prune_zero_weight_synapses` leaves a
-  frozen-flagged creature unchanged, so a candidate carrying frozen flags is
-  no longer compacted by core; two frozen-guard tests now hand core an
-  unflagged candidate or host).
+  section updated) and neat-core #964 (`prune_zero_weight_synapses` returns a
+  frozen-flagged creature unchanged when pruning would break its frozen
+  topology, so such a candidate is now kept uncompacted, pinned by
+  `frozen_flagged_candidate_is_left_whole_by_core`, and the frozen-guard tests
+  hand core an unflagged candidate or host so Lamarck's own guard is what they
+  exercise).
 
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
