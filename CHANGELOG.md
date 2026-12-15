@@ -478,6 +478,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Combo stack-dampening counts a new IF role synapse as new (Issue #332).**
+  Contributor counting and dampening now decide "new" with the merge's
+  `(fromUUID, toUUID, type)` key, so a member adding a new role synapse from a
+  source the incumbent already feeds into that IF is counted and scaled.
 - **Combination merge keeps each IF role's synapse (Issue #328).** The merge
   keys synapses by `(fromUUID, toUUID, type)`, so a change to one role never
   overwrites another role's synapse from the same source, and combinations on
