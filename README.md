@@ -488,7 +488,7 @@ scores each applicable graft as a single, then scores dampened combinations of
 the helpful ones, and applies the best accepted result. Persistently harmful
 grafts are retired. New structural accepts are recorded back into the store —
 for a combo accept, each structural member is recorded at its **solo** weights,
-never the dampened merge, so replay cannot double-dampen.
+never the dampened merge, so replay cannot double-dampen. A graft recorded from a condition-term add keeps its role: its id is `edge:<from>-><to>[condition]`, while untyped ids stay `edge:<from>-><to>`, and it counts as present only when an edge with that role exists. Replay re-quantises it on the replaying run's grid (issue #325).
 
 Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
@@ -505,6 +505,7 @@ The finaliser quantises every new or changed effective IF condition before the c
 - Untouched conditions, branch weights and all other weights are left alone.
 - A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Every moved term except the scale term steps one grid value in the direction of its change (a non-constant term never passes magnitude 1). If nothing can move, the incumbent's exact weights are kept, so a pure rescale of the incumbent is never scored. Candidates that then collapse to the same creature are deduplicated.
 - Nothing is frozen: the grid limits resolution, not evolvability. A condition with any frozen condition synapse is left exactly as it is; a frozen IF neuron alone does not block it, because the weights of its unfrozen synapses are not frozen values (issue #318). A changed condition left off the grid this way is tagged `unquantised=true` rather than claiming the factor. A term on frozen structure (a synapse into or out of a frozen neuron) is never rounded to an exact zero, which compaction would remove and the finaliser would refuse; it keeps the smallest non-zero grid value of its sign.
+- Structural add can propose a condition term. When the focus is an IF neuron, the opening batch offers the top-ranked unused source as a new `condition` synapse at the strategy's usual weight, in the slot of that source's doubled-scale untyped edge, and the finaliser quantises it like any other changed condition (issue #325). A source that already holds a condition synapse into the focus is not proposed.
 
 Provenance:
 
