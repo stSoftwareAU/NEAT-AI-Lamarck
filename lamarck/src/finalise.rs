@@ -772,8 +772,9 @@ mod tests {
         let text = frozen_incumbent_json();
         let inc = parse_creature_json(&text).unwrap();
         // The candidate is a clone of the incumbent, so it carries the frozen
-        // marks neat-core v0.44.1 now parses (core #964); core still prunes it,
-        // and Lamarck's own `FrozenEdges` guard is what refuses.
+        // marks neat-core v0.44.1 now parses (core #964). The finaliser still
+        // prunes it (the control below), and Lamarck's own `FrozenEdges` guard
+        // is what refuses.
         let cand = frozen_candidate(&inc);
         assert!(cand.synapses.iter().any(|s| s.is_frozen()));
         let frozen = FrozenEdges::from_creature_json(&text);
@@ -788,19 +789,6 @@ mod tests {
             Finalised::Compacted(out) => assert_eq!(weight(&out, "input-1", "o1"), None),
             other => panic!("expected Compacted, got {other:?}"),
         }
-    }
-
-    // Core #964 would return a frozen-marked creature whole; the finaliser
-    // prunes it regardless, so no redundant exact-zero synapse reaches the scorer.
-    #[test]
-    fn frozen_marked_candidate_still_reaches_core_pruning() {
-        let text = frozen_incumbent_json();
-        let inc = parse_creature_json(&text).unwrap();
-        let cand = frozen_candidate(&inc);
-        let core = neat_core::prune_zero_weight_synapses(&cand);
-        assert_eq!(core.removed_zero_synapses, 0, "core #964 leaves it whole");
-        let pruned = prune_zero_weight_synapses(&cand);
-        assert!(pruned.removed_zero_synapses > 0);
     }
 
     #[test]

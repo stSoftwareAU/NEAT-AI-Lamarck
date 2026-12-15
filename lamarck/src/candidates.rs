@@ -3860,6 +3860,149 @@ mod tests {
         );
     }
 
+    /// Scores a creature by which generated `input-1 -> h` roles it carries:
+    /// each role is worth `2e-6` over the incumbent, whatever its weight.
+    struct IfRoleScorer;
+
+    impl crate::scorer::DirectoryScorer for IfRoleScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &std::path::Path,
+            _training_data: &std::path::Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<
+            std::collections::BTreeMap<String, crate::scorer::ScoreResult>,
+            crate::scorer::ScorerError,
+        > {
+            let mut map = std::collections::BTreeMap::new();
+            for entry in std::fs::read_dir(candidates_dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                let c = parse_creature_json(&text).unwrap();
+                let roles = c
+                    .synapses
+                    .iter()
+                    .filter(|s| s.from_uuid == "input-1" && s.to_uuid == "h")
+                    .count();
+                let score = 0.5 + 2e-6 * roles as f64;
+                map.insert(
+                    stem.to_string(),
+                    crate::scorer::ScoreResult {
+                        score,
+                        error: 1.0 - score,
+                        complexity_penalty: 0.0,
+                    },
+                );
+            }
+            Ok(map)
+        }
+    }
+
+    /// The opening's untyped and condition adds of one source into an IF
+    /// focus are both improvers; their combination must reach the scorer with
+    /// both roles, credit both members and be dampened as a `k = 2` stack
+    /// (#336 review).
+    #[test]
+    fn a_combination_of_the_untyped_and_condition_adds_is_scored_and_selected() {
+        use crate::combos::{
+            ComboSelectRequest, select_best_with_combinations, stack_dampen_scale,
+        };
+        use crate::condition_quantise::{QuantisePolicy, round_to_grid};
+        use crate::finalise::Finaliser;
+        use crate::neutral_prune::FrozenEdges;
+
+        let incumbent = parse_creature_json(IF_FOCUS).unwrap();
+        let ranked = [ranked_source("input-1", 0.8), ranked_source("input-2", 0.3)];
+        let policy = QuantisePolicy::set(0.05);
+        let frozen = FrozenEdges::default();
+        let batch = Finaliser::new(&incumbent, &frozen, policy)
+            .finalise_candidates(h_batch(&incumbent, &ranked));
+        let adds = adds_from(&batch, "input-1");
+        let role = |ty: Option<&str>| {
+            adds.iter()
+                .find(|(_, s)| s.synapse_type.as_deref() == ty)
+                .map(|(c, s)| ((*c).clone(), s.weight))
+                .unwrap_or_else(|| panic!("the {ty:?} add must survive finalisation"))
+        };
+        let (untyped, untyped_weight) = role(None);
+        let (condition, condition_weight) = role(Some("condition"));
+        let candidates = vec![untyped, condition];
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut scores = std::collections::BTreeMap::new();
+        for stem in ["baseline", "candidate-000", "candidate-001"] {
+            let score = if stem == "baseline" { 0.5 } else { 0.5 + 2e-6 };
+            scores.insert(
+                stem.to_string(),
+                crate::scorer::ScoreResult {
+                    score,
+                    error: 1.0 - score,
+                    complexity_penalty: 0.0,
+                },
+            );
+        }
+        let best = select_best_with_combinations(
+            &IfRoleScorer,
+            ComboSelectRequest {
+                training_data: dir.path(),
+                incumbent: &incumbent,
+                candidates: &candidates,
+                scores: &scores,
+                baseline: &scores["baseline"],
+                min_improvement: 1e-6,
+                source_dir: dir.path(),
+                combo_work_dir: &dir.path().join("combos"),
+                frozen: &frozen,
+                quantise: policy,
+            },
+        )
+        .unwrap()
+        .expect("a selection");
+
+        assert_eq!(best.combos_scored, 1, "the combination must be scored");
+        assert_eq!(best.stem, "combo-000-k2");
+        assert!((best.delta - 4e-6).abs() < 1e-12, "both roles scored");
+        let mut members = best.member_indices.clone();
+        members.sort_unstable();
+        assert_eq!(members, vec![0, 1]);
+
+        assert_eq!(best.combos_dampened, 1);
+        assert_eq!(best.dampen.targets.len(), 1);
+        let target = &best.dampen.targets[0];
+        assert_eq!(target.to_uuid, "h");
+        assert_eq!(target.k, 2);
+        assert!(
+            (target.weight_abs_sum_before - (untyped_weight.abs() + condition_weight.abs())).abs()
+                < 1e-12
+        );
+
+        let written =
+            parse_creature_json(&std::fs::read_to_string(&best.creature_path).unwrap()).unwrap();
+        crate::validate::validate_creature(&written, "test").unwrap();
+        let weight = |ty: Option<&str>| {
+            let hits: Vec<f64> = written
+                .synapses
+                .iter()
+                .filter(|s| {
+                    s.from_uuid == "input-1" && s.to_uuid == "h" && s.synapse_type.as_deref() == ty
+                })
+                .map(|s| s.weight)
+                .collect();
+            assert_eq!(hits.len(), 1, "{ty:?} role in the selected combination");
+            hits[0]
+        };
+        let scale = stack_dampen_scale(2);
+        assert!((weight(None) - untyped_weight * scale).abs() < 1e-12);
+        // The dampened condition term is snapped back onto the run's grid.
+        assert_eq!(
+            weight(Some("condition")),
+            round_to_grid(condition_weight * scale, policy.factor)
+        );
+    }
+
     fn gated_condition(incumbent: &CreatureExport, ranked: &[RankedSource]) -> Option<Candidate> {
         let focus = if_focus_stats();
         let observations = obs_two_input(0.2, 0.8);

@@ -517,6 +517,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Combination merge keeps new synapses in validator order (Issue #320).**
+  `merge_candidate_deltas` now inserts each new synapse at its canonical
+  `(from, to, role)` position instead of appending it, so a combination of the
+  opening's untyped and `condition` adds into an IF focus is no longer refused
+  by the shared validator with `SORT_FAILURE` before scoring. A behavioural
+  test drives both generated adds through `select_best_with_combinations` and
+  checks the scored roles, member attribution and `k = 2` dampening.
 - **Combo stack-dampening counts a new IF role synapse as new (Issue #332).**
   Contributor counting and dampening now decide "new" with the merge's
   `(fromUUID, toUUID, type)` key, so a member adding a new role synapse from a
