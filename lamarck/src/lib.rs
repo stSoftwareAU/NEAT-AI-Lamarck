@@ -20,8 +20,6 @@ pub mod focus;
 pub mod followup;
 pub mod grafts;
 pub mod learning;
-/// Opt-in offline research harness: sparse symbolic local update rules (issue #268).
-pub mod local_rules;
 pub mod log;
 pub mod memetic;
 pub mod memo;
@@ -32,7 +30,6 @@ pub mod observations;
 pub mod parity;
 pub mod promote_gate;
 pub mod propagate_layout;
-pub mod record_skip;
 pub mod report;
 pub mod run;
 pub mod scale;
