@@ -3,7 +3,7 @@
 //!
 //! The reverse-topological loop itself lives in neat-core
 //! ([`neat_core::propagate_topological_loop_with_roles`]), which also trains the
-//! aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM` / `MEAN`) through the links
+//! aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM`) through the links
 //! that carried each record's activation (neat-core #929). This module is the
 //! Lamarck creature/training-data bridge (issue #2).
 
@@ -804,21 +804,6 @@ mod tests {
         assert!(bias_count(&creature, &learning, "h2") > 0.0);
         assert_eq!(bias_count(&creature, &learning, "m"), 0.0);
         assert_eq!(bias_count(&creature, &learning, "h1"), 0.0);
-    }
-
-    #[test]
-    fn mean_output_propagates_blame_to_every_branch() {
-        // o1 = mean(h1=1, h2=2) = 1.5; target 3 ⇒ both branches carry blame.
-        let (creature, learning) =
-            learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "MEAN"), 1.0, 3.0);
-        assert!(
-            bias_count(&creature, &learning, "o1") > 0.0,
-            "MEAN output must accumulate a bias signal"
-        );
-        assert!(bias_count(&creature, &learning, "h1") > 0.0);
-        assert!(bias_count(&creature, &learning, "h2") > 0.0);
-        assert!(weight_count(&creature, &learning, "h1") > 0.0);
-        assert!(weight_count(&creature, &learning, "h2") > 0.0);
     }
 
     #[test]

@@ -492,11 +492,11 @@ never the dampened merge, so replay cannot double-dampen. A graft recorded from 
 
 Every creature sent to the scorer (candidates, combos and graft replays) is first finalised through neat-core's zero-weight pruning, so none introduces a new redundant exact-zero synapse; a graft that finalises to nothing is retired as `redundant-zero`. Zero edges inherited unchanged from the incumbent do not by themselves trigger compaction and are left alone (unifying incumbent compaction is out of scope here; see #297).
 
-The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction, and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
+The finaliser also guards the input creature's `"frozen": true` structure (issue #318). It refuses, with a logged reason and without scoring, any candidate that breaks the contract against the incumbent: a frozen neuron is not removed and keeps its `type` and `squash` (its activation, or "squashing", function); no synapse into or out of a frozen neuron, and no frozen synapse, is added, removed or retargeted (identity is `fromUUID`, `toUUID`, `type`). A frozen value (a frozen neuron's bias or a frozen synapse's weight) never changes in ordinary optimisation: every candidate the run generates is refused if it changes one, whatever the value. It changes only in an explicit caller-supplied refit (`Finaliser::finalise_refit`), which names one frozen target and one finite value; the refit candidate must change that target to exactly that value and nothing else frozen, and is then scored like any other candidate. A refit that is non-finite, names a value that is not frozen, or arrives with a different or second frozen change is refused. Weights of unfrozen synapses touching a frozen neuron are not frozen values. Each candidate is judged alone, so refusing one candidate or refit never drops another, and the failed-candidate cache only skips a value within its tolerance of one already rejected. The same check runs on the compacted creature after zero-weight compaction (core compacts a copy with the `frozen` marks cleared, since neat-core's own frozen check would otherwise leave the redundant zero in place, and the marks are copied back onto what survives), and a graft whose replay is refused this way is kept in the store, as with any finaliser refusal.
 
 ### Quantised IF conditions (issue #320)
 
-Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The list mirrors NEAT-AI-Forests because NEAT-AI-core has no shared quantisation helper yet. No factor is claimed to win.
+Each run uses one quantisation factor. By default the seed draws it from 0.01, 0.025, 0.05 and 0.10 on its own salted stream, so an override never shifts any other random draw. `--quantise-factor` overrides the draw with any finite value in `(0, 1]`. The factor list, the `grid-v1` scheme and grid rounding come from NEAT-AI-core's shared condition-quantisation helpers (the same list NEAT-AI-Forests uses); the draw stays Lamarck's policy. No factor is claimed to win.
 
 The finaliser quantises every new or changed effective IF condition before the candidate is fingerprinted, cached, scored or promoted, on every candidate path (batch, backfill, combinations and graft replay):
 
@@ -821,27 +821,26 @@ analyse-without-apply `LearningSignal`.
 A hidden neuron has no natural target — blame comes from the propagated learning
 signal, never an invented `expected_hidden - actual_hidden`.
 
-#### Aggregate neurons (MINIMUM / MAXIMUM / IF / MEAN)
+#### Aggregate neurons (MINIMUM / MAXIMUM / IF)
 
 A neuron's *squash* is its activation ("squashing") function — `TANH` on a
-typical hidden neuron; `MINIMUM`, `MAXIMUM`, `IF` and `MEAN` are squashes too.
+typical hidden neuron; `MINIMUM`, `MAXIMUM` and `IF` are squashes too. neat-core v0.44 rejects the
+`MEAN` squash on load (neat-core #977).
 
 Lamarck passes each synapse's role (condition / positive / negative / standard)
 to neat-core's `propagate_topological_loop_with_roles` (neat-core #929). For
 each record the loop presents an aggregate neuron as an `IDENTITY` sum over
 exactly the links that produced that record's activation (issue #83 moved into
-neat-core); `MEAN` keeps every inward link.
+neat-core).
 
 ```mermaid
 flowchart LR
     subgraph record["per training record"]
-        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF / MEAN"] --> B{"select carrying links"}
+        A["aggregate neuron<br/>MINIMUM / MAXIMUM / IF"] --> B{"select carrying links"}
         B -->|MIN / MAX| C["single winning link"]
         B -->|IF| D["taken branch links<br/>(condition gates, never carries)"]
-        B -->|MEAN| G["every inward link"]
         C --> E["present as IDENTITY sum<br/>over the selection"]
         D --> E
-        G --> E
         E --> F["neat-core standard path:<br/>bias + weight deltas, error upstream"]
     end
 ```
