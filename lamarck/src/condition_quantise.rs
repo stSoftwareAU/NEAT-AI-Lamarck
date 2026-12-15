@@ -1149,6 +1149,43 @@ mod tests {
         // A condition that is only a dead constant has no scale: nothing to do.
         let only = custom(&[("c1", 2.0)], &[("c1", 0.0)]);
         assert!(normalised_condition(&only, "h").is_none());
+        // Changing only the dead constant's weight earns no tag either (issue #324).
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(
+            &mut meta,
+            &dead(0.5, 0.3, 2.0),
+            &dead(0.5, 0.3, 2.3),
+            &stamp(0.05, "c1"),
+        );
+        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_none());
+    }
+
+    /// Issue #324: whatever the constant's bias, zero included, no quantised
+    /// weight is non-finite and the predicate keeps its side away from the boundary.
+    #[test]
+    fn quantised_weights_stay_finite_for_every_constant_bias() {
+        let f = FrozenEdges::default();
+        for bias in [2.5, -2.5, 1.0, -1.0, 0.0, 1e-300, -1e-300, 1e6] {
+            let inc = custom(&[("input-0", 0.83), ("c1", -0.3)], &[("c1", bias)]);
+            let cand = custom(&[("input-0", 0.83), ("c1", -0.3127)], &[("c1", bias)]);
+            let out = quantise_conditions(&inc, &cand, 0.05, &f)
+                .map(|o| o.creature)
+                .unwrap_or(cand.clone());
+            for s in &out.synapses {
+                assert!(s.weight.is_finite(), "bias {bias}: {s:?}");
+            }
+            if bias == 0.0 {
+                // The dead constant's weight is left exactly as stored.
+                assert_eq!(w(&out, "c1"), -0.3127, "bias {bias}");
+            }
+            for x in [-5.0, -1.0, 1.0, 5.0] {
+                let before = w(&cand, "input-0") * x + w(&cand, "c1") * bias;
+                let after = w(&out, "input-0") * x + w(&out, "c1") * bias;
+                if before.abs() > 0.1 * before.abs().max(1.0) {
+                    assert_eq!(before > 0.0, after > 0.0, "bias {bias} x={x}");
+                }
+            }
+        }
     }
 
     /// The condition sum at `x` under core IF semantics: constants add `weight * bias`.
