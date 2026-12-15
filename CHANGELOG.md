@@ -354,6 +354,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   An invalid `--quantise-factor` error now reads
   `--quantise-factor: <core's reason>`.
 
+  The v0.44.1 pin also brings neat-core #977 (the `MEAN` squash is rejected on
+  load; Lamarck's `MEAN` backprop test is removed and the README aggregate
+  section updated) and neat-core #964 (`prune_zero_weight_synapses` leaves a
+  frozen-flagged creature unchanged, so a candidate carrying frozen flags is
+  no longer compacted by core; two frozen-guard tests now hand core an
+  unflagged candidate or host).
+
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
   neurons through the links that carried each record. Lamarck no longer

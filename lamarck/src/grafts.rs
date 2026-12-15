@@ -1565,7 +1565,9 @@ mod tests {
 
         let dir = tempdir().unwrap();
         let none = crate::neutral_prune::FrozenEdges::default();
-        let (result, _) = replay_with(dir.path(), &host, make_store(), &none);
+        // Core #964 declines to prune a frozen-flagged creature, so the control host is unflagged.
+        let unflagged = parse_creature_json(&host_json.replace(r#","frozen":true"#, "")).unwrap();
+        let (result, _) = replay_with(dir.path(), &unflagged, make_store(), &none);
         assert_eq!(result.store.retired.len(), 1);
         assert_eq!(result.store.retired[0].reason, "redundant-zero");
     }

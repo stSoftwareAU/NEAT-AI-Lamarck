@@ -642,11 +642,11 @@ mod tests {
 
     #[test]
     fn zero_edge_into_aggregate_is_kept() {
-        let mean = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MEAN"}"#;
-        let inc = parse_creature_json(&json(&[mean, O1], &base_synapses(), "")).unwrap();
+        let max = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MAXIMUM"}"#;
+        let inc = parse_creature_json(&json(&[max, O1], &base_synapses(), "")).unwrap();
         let mut s = base_synapses();
         s.push(syn("input-1", "h1", "0.0"));
-        let cand = parse_creature_json(&json(&[mean, O1], &s, "")).unwrap();
+        let cand = parse_creature_json(&json(&[max, O1], &s, "")).unwrap();
         let frozen = no_frozen();
         let mut f = Finaliser::new(&inc, &frozen, policy());
         assert_eq!(f.finalise(&cand), Finalised::Kept);
@@ -691,6 +691,15 @@ mod tests {
             });
             c.synapses[3].from_uuid = "input-1".to_string();
             c.synapses[3].to_uuid = "h1".to_string();
+            // Core #964 leaves a frozen-flagged creature's zero edges whole, so the
+            // candidate carries no flags and Lamarck's own `FrozenEdges` guard
+            // (built from the incumbent JSON) is what refuses.
+            for s in &mut c.synapses {
+                s.frozen = None;
+            }
+            for n in &mut c.neurons {
+                n.frozen = None;
+            }
             c
         };
         let frozen = FrozenEdges::from_creature_json(&text);
