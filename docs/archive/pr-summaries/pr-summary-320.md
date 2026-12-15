@@ -72,7 +72,7 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — CONTRIBUTING "Version bumping": every binary-affecting change must bump the patch version — evidence: `lamarck/Cargo.toml:3` — reason: fixed in this diff (0.1.73 → 0.1.74 via `scripts/bump-lamarck-version.sh --base-ref origin/Develop`)
+- **violation** — CONTRIBUTING "Version bumping": every binary-affecting change must bump the patch version — evidence: `lamarck/Cargo.toml:3` — reason: fixed in this diff (0.1.73 → 0.1.75, matching Develop after the Develop sync via `scripts/bump-lamarck-version.sh --base-ref origin/Develop`)
 - **clean** — The repo has no `CODING-STANDARDS.md`; the reviewer used `CONTRIBUTING.md` and README conventions. Checked: CHANGELOG under [Unreleased], README options table and layout tree, the README flag convention (an invalid value aborts and the value is recorded in `runHeader`), README invariants, the #318 frozen contract, documented claims against the code, and that no named test is missing. No review-only rules exist in those standards. The changed expectation in `finalise.rs::mixed_batch_tallies_and_keeps_order` (a `0 quantised` count in the summary) still guards the tally it is named for.
 
 ## Test Plan
