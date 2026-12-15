@@ -175,6 +175,9 @@ pub struct LamarckConfig {
     pub min_improvement: f64,
     /// Optional deterministic RNG seed.
     pub seed: Option<u64>,
+    /// Quantisation factor for new or changed IF conditions (issue #320).
+    /// `None` draws one per run from the seed; `Some(f)` overrides the draw.
+    pub quantise_factor: Option<f64>,
     /// Optional path to the `rust_scorer` binary.
     pub scorer_path: PathBuf,
     /// Directory for `best.json`, `experiments.jsonl`, and optional winners.
@@ -630,6 +633,7 @@ impl Default for LamarckConfig {
             strategy_priors_half_life_hours: DEFAULT_STRATEGY_PRIORS_HALF_LIFE_HOURS,
             min_improvement: DEFAULT_MIN_IMPROVEMENT,
             seed: None,
+            quantise_factor: None,
             scorer_path: PathBuf::from("rust_scorer"),
             output_dir: PathBuf::from("."),
             preserve_losers: false,

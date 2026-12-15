@@ -474,6 +474,8 @@ pub struct ComboSelectRequest<'a> {
     pub combo_work_dir: &'a Path,
     /// Frozen edges the finaliser must never remove.
     pub frozen: &'a crate::neutral_prune::FrozenEdges,
+    /// Per-run IF-condition quantisation policy (issue #320).
+    pub quantise: crate::condition_quantise::QuantisePolicy,
 }
 
 /// Among full-corpus improvers, score combinations in parallel and pick the best.
@@ -493,6 +495,7 @@ pub fn select_best_with_combinations(
         source_dir,
         combo_work_dir,
         frozen,
+        quantise,
     } = request;
     let improvers = collect_improvers_against(scores, baseline, min_improvement);
     if improvers.is_empty() {
@@ -530,7 +533,7 @@ pub fn select_best_with_combinations(
     let mut stem_to_members: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut stem_to_dampen: BTreeMap<String, StackDampenReport> = BTreeMap::new();
     let mut combos_dampened = 0usize;
-    let mut finaliser = crate::finalise::Finaliser::new(incumbent, frozen);
+    let mut finaliser = crate::finalise::Finaliser::new(incumbent, frozen, quantise);
     for (ci, idxs) in index_sets.iter().enumerate() {
         let mut variants: Vec<&CreatureExport> = Vec::with_capacity(idxs.len());
         let mut member_indices = Vec::with_capacity(idxs.len());
@@ -1126,6 +1129,7 @@ mod tests {
                 source_dir: &source,
                 combo_work_dir: &dir.path().join("combos"),
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap()
@@ -1193,6 +1197,7 @@ mod tests {
                 source_dir: &source,
                 combo_work_dir: &combo_work,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap();
@@ -1246,6 +1251,7 @@ mod tests {
                 source_dir: &source,
                 combo_work_dir: &combo_work,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap()
@@ -1371,6 +1377,7 @@ mod tests {
                 source_dir: &source,
                 combo_work_dir: &combo_work,
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap()
@@ -1515,6 +1522,7 @@ mod tests {
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap()
@@ -1554,6 +1562,7 @@ mod tests {
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .unwrap()
@@ -1622,6 +1631,7 @@ mod tests {
                 source_dir: &dir.path().join("source"),
                 combo_work_dir: &dir.path().join("combos"),
                 frozen: &crate::neutral_prune::FrozenEdges::default(),
+                quantise: crate::condition_quantise::QuantisePolicy::set(0.05),
             },
         )
         .expect_err("a combo call that returns no baseline must fail loudly");
