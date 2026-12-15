@@ -330,7 +330,7 @@ impl StackDampenReport {
 
 /// Count how many `variants` each contribute ≥1 new synapse into each target.
 ///
-/// "New" means absent from `base` by the merge's [`synapse_key`] (source, target
+/// "New" means absent from `base` by the merge's `synapse_key` (source, target
 /// and IF role), so a new role from an existing source counts (#332).
 ///
 /// Used so [`dampen_stacked_new_synapses`] scales by combo-member stacking, not
@@ -362,7 +362,7 @@ pub fn new_synapse_contributor_counts(
 ///
 /// `contributor_counts` maps `to_uuid →` number of combo members that added at
 /// least one new synapse into that target (see [`new_synapse_contributor_counts`]).
-/// Only edges absent from `base` by the merge's [`synapse_key`] (source, target
+/// Only edges absent from `base` by the merge's `synapse_key` (source, target
 /// and IF role) are scaled, so a new role from an existing source is dampened
 /// (#332). Bias tweaks and existing-edge weight changes are untouched. Targets
 /// with `k <= 1` (or missing from the map) are left alone.
