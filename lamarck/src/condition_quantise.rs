@@ -13,8 +13,10 @@
 //!
 //! A mutation smaller than half a grid step would round straight back to the
 //! incumbent condition and be sterilised, so when the rounded candidate equals
-//! the rounded incumbent each moved term steps one grid cell in the direction
-//! of its change (a neighbour move).
+//! the rounded incumbent each moved term except the scale term steps one grid
+//! value in the direction of its change (a neighbour move). The scale term
+//! stays exactly ±1 and other terms never pass magnitude 1, so a factor whose
+//! reciprocal is not an integer still yields an on-grid condition.
 //!
 //! Nothing is frozen: quantisation constrains the resolution of a proposed
 //! condition, not its ability to evolve. A condition with any frozen condition
@@ -35,7 +37,7 @@ use neat_core::{CreatureExport, NeuronExport};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Candidate grid factors (mirrors NEAT-AI-Forests).
 pub const FACTORS: [f64; 4] = [0.01, 0.025, 0.05, 0.10];
@@ -148,21 +150,61 @@ fn find<'a>(c: &'a CreatureExport, uuid: &str) -> Option<&'a NeuronExport> {
     c.neurons.iter().find(|n| n.uuid == uuid)
 }
 
-fn const_scale(c: &CreatureExport, from: &str) -> Option<f64> {
-    let n = find(c, from)?;
-    (n.neuron_type == "constant" && n.bias.is_finite() && n.bias != 0.0).then_some(n.bias)
+/// One pass over a creature: neurons by uuid and condition synapses grouped
+/// by target, so per-condition lookups are not linear scans.
+struct Index<'a> {
+    neurons: HashMap<&'a str, &'a NeuronExport>,
+    conditions: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(c: &'a CreatureExport) -> Self {
+        let neurons = c.neurons.iter().map(|n| (n.uuid.as_str(), n)).collect();
+        let mut conditions: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        for (i, s) in c.synapses.iter().enumerate() {
+            if s.synapse_type.as_deref() == Some("condition") {
+                conditions.entry(s.to_uuid.as_str()).or_default().push(i);
+            }
+        }
+        Self {
+            neurons,
+            conditions,
+        }
+    }
+
+    fn const_scale(&self, from: &str) -> Option<f64> {
+        let n = self.neurons.get(from)?;
+        (n.neuron_type == "constant" && n.bias.is_finite() && n.bias != 0.0).then_some(n.bias)
+    }
+
+    fn idx(&self, uuid: &str) -> &[usize] {
+        self.conditions.get(uuid).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn terms(&self, c: &CreatureExport, uuid: &str) -> Vec<(String, f64)> {
+        self.idx(uuid)
+            .iter()
+            .map(|&i| {
+                let s = &c.synapses[i];
+                let k = self.const_scale(&s.from_uuid).unwrap_or(1.0);
+                (s.from_uuid.clone(), s.weight * k)
+            })
+            .collect()
+    }
+
+    fn normalised(&self, c: &CreatureExport, uuid: &str) -> Option<Vec<(String, f64)>> {
+        if !is_if(self.neurons.get(uuid)?) {
+            return None;
+        }
+        let terms = self.terms(c, uuid);
+        let s = scale_of(&terms)?;
+        Some(terms.into_iter().map(|(k, v)| (k, v / s)).collect())
+    }
 }
 
 /// `(from_uuid, effective coefficient)` of condition synapses into `uuid`, in synapse order.
 pub fn condition_terms(c: &CreatureExport, uuid: &str) -> Vec<(String, f64)> {
-    c.synapses
-        .iter()
-        .filter(|s| s.to_uuid == uuid && s.synapse_type.as_deref() == Some("condition"))
-        .map(|s| {
-            let k = const_scale(c, &s.from_uuid).unwrap_or(1.0);
-            (s.from_uuid.clone(), s.weight * k)
-        })
-        .collect()
+    Index::new(c).terms(c, uuid)
 }
 
 fn scale_of(terms: &[(String, f64)]) -> Option<f64> {
@@ -172,17 +214,49 @@ fn scale_of(terms: &[(String, f64)]) -> Option<f64> {
 
 /// Terms divided by the largest absolute coefficient (`None` when not an IF or degenerate).
 pub fn normalised_condition(c: &CreatureExport, uuid: &str) -> Option<Vec<(String, f64)>> {
-    if !is_if(find(c, uuid)?) {
-        return None;
-    }
-    let terms = condition_terms(c, uuid);
-    let s = scale_of(&terms)?;
-    Some(terms.into_iter().map(|(k, v)| (k, v / s)).collect())
+    Index::new(c).normalised(c, uuid)
 }
 
-/// True when every normalised coefficient is on the grid.
+/// True when `v` (a normalised coefficient, so `|v| <= 1`) is a grid value:
+/// a multiple of `factor` or exactly ±1 (the scale term).
+fn grid_value(v: f64, factor: f64) -> bool {
+    on_grid(v, factor) || (v.abs() - 1.0).abs() <= 1e-9
+}
+
+/// Nearest grid value to a normalised coefficient: multiples of `factor`
+/// within `[-1, 1]` plus ±1, so a factor whose reciprocal is not an integer
+/// never pushes a term past magnitude 1.
+fn snap(v: f64, factor: f64) -> f64 {
+    let mut r = round_to_grid(v, factor);
+    if r.abs() > 1.0 + 1e-9 {
+        r -= factor * r.signum();
+    }
+    if (1.0 - v.abs()) < (v.abs() - r.abs()).abs() {
+        v.signum()
+    } else {
+        r
+    }
+}
+
+/// The next grid value from `q` in direction `dir` (`None` past magnitude 1).
+fn neighbour(q: f64, dir: f64, factor: f64) -> Option<f64> {
+    if dir < 0.0 {
+        return neighbour(-q, 1.0, factor).map(|v| -v);
+    }
+    if q >= 1.0 - 1e-9 {
+        return None;
+    }
+    let next = ((q / factor + 1e-9).floor() + 1.0) * factor;
+    Some(if next > 1.0 + 1e-9 {
+        1.0
+    } else {
+        round_to_grid(next, factor)
+    })
+}
+
+/// True when every normalised coefficient is a grid value (a multiple of `factor` or ±1).
 pub fn condition_on_grid(c: &CreatureExport, uuid: &str, factor: f64) -> bool {
-    normalised_condition(c, uuid).is_some_and(|t| t.iter().all(|(_, v)| on_grid(*v, factor)))
+    normalised_condition(c, uuid).is_some_and(|t| t.iter().all(|(_, v)| grid_value(*v, factor)))
 }
 
 fn to_map(terms: &[(String, f64)]) -> BTreeMap<String, f64> {
@@ -193,31 +267,69 @@ fn to_map(terms: &[(String, f64)]) -> BTreeMap<String, f64> {
     m
 }
 
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= REL_EPS * 1.0_f64.max(a.abs()).max(b.abs())
+fn maps_differ(a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>, tol: f64) -> bool {
+    a.keys().chain(b.keys()).any(|k| {
+        let (x, y) = (*a.get(k).unwrap_or(&0.0), *b.get(k).unwrap_or(&0.0));
+        (x - y).abs() > tol * 1.0_f64.max(x.abs()).max(y.abs())
+    })
 }
 
-/// UUIDs of IF neurons in `current` whose normalised condition is new or differs from `previous`.
-pub fn changed_conditions(previous: &CreatureExport, current: &CreatureExport) -> Vec<String> {
+/// The normalised conditions and raw condition weights of every IF neuron in
+/// one creature. The finaliser builds this once for its incumbent.
+#[derive(Debug, Clone, Default)]
+pub struct IncumbentConditions {
+    normalised: HashMap<String, BTreeMap<String, f64>>,
+    raw: HashMap<String, Vec<(String, f64)>>,
+}
+
+impl IncumbentConditions {
+    /// Index `c` once.
+    pub fn new(c: &CreatureExport) -> Self {
+        let index = Index::new(c);
+        let mut out = Self::default();
+        for n in c.neurons.iter().filter(|n| is_if(n)) {
+            if let Some(t) = index.normalised(c, &n.uuid) {
+                out.normalised.insert(n.uuid.clone(), to_map(&t));
+                let raw = index
+                    .idx(&n.uuid)
+                    .iter()
+                    .map(|&i| (c.synapses[i].from_uuid.clone(), c.synapses[i].weight))
+                    .collect();
+                out.raw.insert(n.uuid.clone(), raw);
+            }
+        }
+        out
+    }
+}
+
+fn changed_with(
+    previous: &IncumbentConditions,
+    current: &CreatureExport,
+    index: &Index<'_>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for n in current.neurons.iter().filter(|n| is_if(n)) {
-        let Some(now) = normalised_condition(current, &n.uuid) else {
+        let Some(now) = index.normalised(current, &n.uuid) else {
             continue;
         };
-        let changed = match normalised_condition(previous, &n.uuid) {
+        let changed = match previous.normalised.get(&n.uuid) {
             None => true,
-            Some(before) => {
-                let (a, b) = (to_map(&now), to_map(&before));
-                a.keys()
-                    .chain(b.keys())
-                    .any(|k| !near(*a.get(k).unwrap_or(&0.0), *b.get(k).unwrap_or(&0.0)))
-            }
+            Some(before) => maps_differ(&to_map(&now), before, REL_EPS),
         };
         if changed {
             out.push(n.uuid.clone());
         }
     }
     out
+}
+
+/// UUIDs of IF neurons in `current` whose normalised condition is new or differs from `previous`.
+pub fn changed_conditions(previous: &CreatureExport, current: &CreatureExport) -> Vec<String> {
+    changed_with(
+        &IncumbentConditions::new(previous),
+        current,
+        &Index::new(current),
+    )
 }
 
 /// A quantised creature and the neurons whose conditions were rewritten.
@@ -236,64 +348,111 @@ pub fn quantise_conditions(
     factor: f64,
     frozen: &FrozenEdges,
 ) -> Option<QuantiseOutcome> {
+    quantise_against(
+        &IncumbentConditions::new(incumbent),
+        candidate,
+        factor,
+        frozen,
+    )
+}
+
+/// [`quantise_conditions`] against a pre-indexed incumbent. Linear in the
+/// candidate's size; a candidate with no changed condition is not cloned.
+pub fn quantise_against(
+    incumbent: &IncumbentConditions,
+    candidate: &CreatureExport,
+    factor: f64,
+    frozen: &FrozenEdges,
+) -> Option<QuantiseOutcome> {
+    let index = Index::new(candidate);
+    let changed = changed_with(incumbent, candidate, &index);
+    if changed.is_empty() {
+        return None;
+    }
     let mut creature = candidate.clone();
     let mut quantised = Vec::new();
-    for uuid in changed_conditions(incumbent, candidate) {
-        let idx: Vec<usize> = candidate
-            .synapses
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.to_uuid == uuid && s.synapse_type.as_deref() == Some("condition"))
-            .map(|(i, _)| i)
-            .collect();
+    for uuid in changed {
+        let idx = index.idx(&uuid);
         if idx.iter().any(|&i| {
             let s = &candidate.synapses[i];
             frozen.is_frozen_synapse(&s.from_uuid, &s.to_uuid, &s.synapse_type)
         }) {
             continue;
         }
-        let terms = condition_terms(candidate, &uuid);
+        let terms = index.terms(candidate, &uuid);
         let Some(s) = scale_of(&terms) else { continue };
         let cn: Vec<(String, f64)> = terms.iter().map(|(k, v)| (k.clone(), v / s)).collect();
-        let mut q: Vec<f64> = cn.iter().map(|(_, v)| round_to_grid(*v, factor)).collect();
-
-        if let Some(inc) = normalised_condition(incumbent, &uuid) {
-            let inc_map = to_map(&inc);
-            let cn_map = to_map(&cn);
-            let q_map = to_map(
+        // The scale term is the first term at magnitude 1; it stays exactly ±1.
+        let scale_at = cn
+            .iter()
+            .position(|(_, v)| (v.abs() - 1.0).abs() <= REL_EPS);
+        let mut q: Vec<f64> = cn
+            .iter()
+            .enumerate()
+            .map(|(j, (_, v))| {
+                if Some(j) == scale_at {
+                    v.signum()
+                } else {
+                    snap(*v, factor)
+                }
+            })
+            .collect();
+        let q_map = |q: &[f64]| {
+            to_map(
                 &cn.iter()
-                    .zip(&q)
+                    .zip(q)
                     .map(|((k, _), v)| (k.clone(), *v))
                     .collect::<Vec<_>>(),
-            );
-            let same = q_map.keys().chain(inc_map.keys()).all(|k| {
-                let iq = round_to_grid(*inc_map.get(k).unwrap_or(&0.0), factor);
-                (q_map.get(k).unwrap_or(&0.0) - iq).abs() <= 1e-9
-            });
-            if same {
-                for ((k, _), qv) in cn.iter().zip(q.iter_mut()) {
-                    // The scale term (|q| == 1) never moves, and a nudge must
-                    // not push a coefficient past magnitude 1.
-                    if (qv.abs() - 1.0).abs() <= 1e-9 {
+            )
+        };
+
+        let mut keep_incumbent = false;
+        if let Some(inc_map) = incumbent.normalised.get(&uuid) {
+            let inc_q: BTreeMap<String, f64> = inc_map
+                .iter()
+                .map(|(k, v)| (k.clone(), snap(*v, factor)))
+                .collect();
+            if !maps_differ(&q_map(&q), &inc_q, 1e-9) {
+                // A sub-step mutation rounded back: step each moved term
+                // (except the scale term) one grid value its way.
+                let cn_map = to_map(&cn);
+                for (j, ((k, _), qv)) in cn.iter().zip(q.iter_mut()).enumerate() {
+                    if Some(j) == scale_at {
                         continue;
                     }
                     let d = cn_map.get(k).unwrap_or(&0.0) - inc_map.get(k).unwrap_or(&0.0);
-                    if d.abs() > REL_EPS {
-                        let next = round_to_grid(*qv + factor * d.signum(), factor);
-                        if next.abs() <= 1.0 + 1e-9 {
-                            *qv = next;
-                        }
+                    if d.abs() > REL_EPS
+                        && let Some(next) = neighbour(*qv, d.signum(), factor)
+                    {
+                        *qv = next;
                     }
                 }
             }
+            // Nothing moved off the incumbent's own condition: keep its exact
+            // weights so a pure rescale is never emitted as a new candidate.
+            keep_incumbent = !maps_differ(&q_map(&q), inc_map, 1e-9);
         }
+
+        let inc_raw: Option<HashMap<&str, f64>> = keep_incumbent
+            .then(|| incumbent.raw.get(&uuid))
+            .flatten()
+            .map(|r| r.iter().map(|(k, w)| (k.as_str(), *w)).collect())
+            .filter(|m: &HashMap<&str, f64>| {
+                m.len() == idx.len()
+                    && idx
+                        .iter()
+                        .all(|&i| m.contains_key(candidate.synapses[i].from_uuid.as_str()))
+            });
 
         let mut any = false;
         for (&i, qv) in idx.iter().zip(&q) {
-            let w = if *qv == 0.0 {
+            let from = candidate.synapses[i].from_uuid.as_str();
+            let w = if let Some(m) = &inc_raw {
+                m[from]
+            } else if *qv == 0.0 {
                 0.0
             } else {
-                match const_scale(candidate, &candidate.synapses[i].from_uuid) {
+                match index.const_scale(from) {
                     Some(b) => qv / b,
                     None => *qv,
                 }
@@ -665,6 +824,87 @@ mod tests {
         stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
         let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
         assert!(v.contains("corpus=c1,originCorpus=fc,"), "{v}");
+    }
+
+    #[test]
+    fn tie_at_one_sub_step_mutation_moves_to_a_neighbour() {
+        let f = FrozenEdges::default();
+        let inc = cond(1.0, -1.0);
+        for factor in FACTORS {
+            // c1 grows past the old scale: input-0 is the term that moves.
+            let out = quantise_conditions(&inc, &cond(1.0, -1.004), factor, &f).unwrap();
+            assert!(approx(w(&out.creature, "c1"), -1.0), "{factor}");
+            assert!(
+                approx(w(&out.creature, "input-0"), 1.0 - factor),
+                "{factor}"
+            );
+            // c1 shrinks: c1 itself steps inward.
+            let out = quantise_conditions(&inc, &cond(1.0, -0.996), factor, &f).unwrap();
+            assert!(approx(w(&out.creature, "input-0"), 1.0), "{factor}");
+            assert!(approx(w(&out.creature, "c1"), -1.0 + factor), "{factor}");
+        }
+    }
+
+    #[test]
+    fn tie_at_two_never_emits_a_pure_rescale() {
+        let f = FrozenEdges::default();
+        for cand in [cond(2.0, -2.008), cond(2.0, -1.992)] {
+            let out = quantise_conditions(&cond(2.0, -2.0), &cand, 0.05, &f).unwrap();
+            let n = normalised_condition(&out.creature, "h").unwrap();
+            // Not (1, -1), the incumbent's own normalised condition.
+            assert!(n.iter().any(|(_, v)| approx(v.abs(), 0.95)), "{n:?}");
+        }
+    }
+
+    #[test]
+    fn factor_not_dividing_one_stays_on_grid_and_is_tagged() {
+        let f = FrozenEdges::default();
+        for factor in [0.03, 0.07, 0.15, 0.3, 0.4] {
+            let inc = cond(1.0, -0.5);
+            let cand = cond(1.0, -0.56);
+            // 0.07 leaves -0.56 on its grid already: nothing to rewrite.
+            let out = quantise_conditions(&inc, &cand, factor, &f).map(|o| o.creature);
+            let c = out.unwrap_or_else(|| cand.clone());
+            assert!(approx(w(&c, "input-0"), 1.0), "{factor}");
+            assert!(w(&c, "c1").abs() <= 1.0, "{factor}");
+            assert!(condition_on_grid(&c, "h", factor), "{factor}");
+            let mut meta = CreatureMeta::default();
+            stamp_conditions(&mut meta, &inc, &c, &stamp(factor, "c1"));
+            assert!(tag_value(&meta, "h", QUANTISE_TAG).is_some(), "{factor}");
+        }
+        // A non-scale term near 1 snaps to ±1 rather than past it.
+        let out = quantise_conditions(&cond(1.0, 0.5), &cond(1.0, 0.98), 0.3, &f).unwrap();
+        assert!(approx(w(&out.creature, "c1"), 1.0));
+    }
+
+    #[test]
+    fn later_change_keeps_first_origin_and_origin_corpus() {
+        let c = cond(1.0, -0.35);
+        let mut empty = c.clone();
+        empty.neurons.retain(|n| n.uuid != "h");
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(&mut meta, &empty, &c, &stamp(0.05, "first"));
+        let v1 = tag_value(&meta, "h", QUANTISE_TAG).unwrap().to_string();
+        assert!(v1.contains("corpus=first,originCorpus=first,"), "{v1}");
+        let c2 = cond(1.0, -0.40);
+        stamp_conditions(&mut meta, &c, &c2, &stamp(0.01, "second"));
+        let v2 = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
+        assert!(v2.starts_with("factor=0.01,"), "{v2}");
+        assert!(v2.contains("corpus=second,originCorpus=first,"), "{v2}");
+        assert!(v2.ends_with("origin=lamarck-new"), "{v2}");
+    }
+
+    #[test]
+    fn squash_change_to_if_quantises_the_new_condition() {
+        let inc = fixture(0.83, -0.3127, 0.5, 0.0, "IDENTITY");
+        let cand = fixture(0.83, -0.3127, 0.5, 0.0, "IF");
+        assert_eq!(changed_conditions(&inc, &cand), vec!["h".to_string()]);
+        let out = quantise_conditions(&inc, &cand, 0.05, &FrozenEdges::default()).unwrap();
+        assert!(condition_on_grid(&out.creature, "h", 0.05));
+        assert!(approx(w(&out.creature, "c1"), -0.4));
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(&mut meta, &inc, &out.creature, &stamp(0.05, "c1"));
+        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_some());
     }
 
     #[test]

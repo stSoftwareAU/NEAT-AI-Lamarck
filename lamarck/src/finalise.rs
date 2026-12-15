@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use neat_core::{CreatureExport, cleanup_creature, prune_zero_weight_synapses};
 
 use crate::candidates::{Candidate, candidate_fingerprint};
-use crate::condition_quantise::{QuantisePolicy, quantise_conditions};
+use crate::condition_quantise::{IncumbentConditions, QuantisePolicy, quantise_against};
 use crate::neutral_prune::{FrozenEdges, FrozenRefit};
 
 type EdgeKey = (String, String, Option<String>);
@@ -78,6 +78,8 @@ pub struct Finaliser<'a> {
     incumbent: &'a CreatureExport,
     frozen: &'a FrozenEdges,
     quantise_factor: f64,
+    /// The incumbent's IF conditions, indexed once for the whole batch.
+    incumbent_conditions: IncumbentConditions,
     incumbent_uuids: HashSet<String>,
     /// Incumbent exact-zero edges core would prune from it (pre-existing clutter).
     incumbent_zero_edges: HashSet<EdgeKey>,
@@ -124,6 +126,7 @@ impl<'a> Finaliser<'a> {
             incumbent,
             frozen,
             quantise_factor: quantise.factor,
+            incumbent_conditions: IncumbentConditions::new(incumbent),
             incumbent_uuids,
             incumbent_zero_edges,
             incumbent_fingerprint: None,
@@ -163,9 +166,13 @@ impl<'a> Finaliser<'a> {
 
     fn decide(&mut self, candidate: &CreatureExport, refit: Option<&FrozenRefit>) -> Finalised {
         // Quantise first (issue #320); everything below judges the result.
-        let quantised =
-            quantise_conditions(self.incumbent, candidate, self.quantise_factor, self.frozen)
-                .map(|o| o.creature);
+        let quantised = quantise_against(
+            &self.incumbent_conditions,
+            candidate,
+            self.quantise_factor,
+            self.frozen,
+        )
+        .map(|o| o.creature);
         let was_quantised = quantised.is_some();
         let candidate = quantised.as_ref().unwrap_or(candidate);
         if let Some(reason) = self.frozen.breach(self.incumbent, candidate, refit) {

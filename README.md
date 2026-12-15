@@ -508,9 +508,9 @@ Each run uses one quantisation factor. By default the seed draws it from 0.01, 0
 The finaliser quantises every new or changed effective IF condition before the candidate is fingerprinted, cached, scored or promoted, on every candidate path (batch, backfill, combinations and graft replay):
 
 - The condition is the set of condition-role synapses into the IF neuron. A constant neuron's term counts as `weight * bias`, so thresholds are ordinary terms. The IF bias does not take part in the predicate.
-- Quantisation works on the positively normalised form (every coefficient divided by the largest absolute coefficient), which keeps the predicate's sign, and snaps each coefficient to a multiple of the factor. Positive rescaling alone is not a change.
+- Quantisation works on the positively normalised form (every coefficient divided by the largest absolute coefficient), which keeps the predicate's sign. The scale term (the largest) stays exactly ±1 and every other coefficient snaps to the nearest multiple of the factor within `[-1, 1]`, or to ±1 when that is nearer, so a factor whose reciprocal is not an integer (such as 0.3) still lands on the grid and is tagged. Positive rescaling alone is not a change.
 - Untouched conditions, branch weights and all other weights are left alone.
-- A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Candidates that then collapse to the same creature are deduplicated.
+- A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Every moved term except the scale term steps one grid value in the direction of its change, including a second term tied at magnitude 1, which steps inward. If nothing can move, the incumbent's exact weights are kept, so a pure rescale of the incumbent is never scored. Candidates that then collapse to the same creature are deduplicated.
 - Nothing is frozen: the grid limits resolution, not evolvability. A condition with any frozen condition synapse is left exactly as it is; a frozen IF neuron alone does not block it, because the weights of its unfrozen synapses are not frozen values (issue #318). A changed condition left off the grid this way gets no Lamarck tag, and any stale one is removed.
 
 Provenance:
