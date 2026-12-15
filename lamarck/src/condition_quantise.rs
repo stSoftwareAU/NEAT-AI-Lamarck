@@ -790,6 +790,31 @@ mod tests {
         );
     }
 
+    // Pins seed -> drawn factor as shipped before the move to neat-core's helpers (issue #326).
+    #[test]
+    fn resolve_draws_pinned_factors_for_fixed_seeds() {
+        const CASES: [(u64, f64); 8] = [
+            (0, 0.025),
+            (1, 0.025),
+            (2, 0.01),
+            (3, 0.1),
+            (7, 0.01),
+            (42, 0.01),
+            (12345, 0.05),
+            (u64::MAX, 0.025),
+        ];
+        for (seed, factor) in CASES {
+            assert_eq!(
+                resolve(None, seed).unwrap(),
+                QuantisePolicy {
+                    factor,
+                    source: FactorSource::Drawn
+                },
+                "seed {seed}"
+            );
+        }
+    }
+
     #[test]
     fn legacy_off_grid_condition_is_quantised() {
         let inc = cond(0.83, -0.30);
