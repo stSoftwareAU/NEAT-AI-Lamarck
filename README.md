@@ -179,13 +179,6 @@ Lamarck gives the gradient the least authority it can: the learning signal
 delta, and the `backprop` strategy is skipped outright when no blame reached the
 focus. Nothing a gradient suggests is accepted without a full-corpus score.
 
-An opt-in research harness (issue #268) asks whether sparse symbolic local
-update rules can beat that sparse backprop refinement at an equal record budget,
-with the cost of discovering the rules counted. It is not wired into
-`run_optimisation` or the CLI, and its synthetic verdict is `negative`: the rules
-lose to sparse backprop at every step count once the meta-search is included.
-See [`docs/local-rules.md`](docs/local-rules.md).
-
 ### Statistically informed variants
 
 Building offspring from measured statistics rather than from crossover is the
@@ -2167,7 +2160,6 @@ on one pre-trained incumbent (10 of 10 pairs), and not repeated on a second
 | Transferable operator priors ([#221](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/221)) | Shipped **opt-in** (`--strategy-priors seed`, `off` by default). The paired cold-start-vs-seeded A/B is scripted (`scripts/run-strategy-priors-ab.sh`) but **not yet run**: it needs exclusive box time on the production creature and corpus, so no `scoreImprovementPerWallHour` comparison exists yet. [`docs/strategy-priors.md`](docs/strategy-priors.md). |
 | Local weight-optimiser routing ([#266](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/266)) | Offline experiment only; nothing in the optimisation loop calls it and no default changed. On the synthetic suite CMA-ES beat a simplified random-axis surrogate in 18 of 27 cells with the current code (20 of 27 in the earlier router-era run; not the production candidate pipeline), but the budget-aware router never beat CMA-ES alone (it always routed to it), so the router and its probes were removed. The AMM method was run as an offline reference arm and lost in all 27 cells; nothing is ported. Paired with the production arm too, AMM was worse in 23 of 27 cells and inconclusive in 4. An opt-in `production-refine` arm drives the real production generator `generate_candidate_batch` restricted to the selected weights; on the synthetic suite it was the weakest arm (worse than the surrogate in 26 of 27 cells, inconclusive in 1, and worse than CMA-ES in all 27; Finding 6 of the linked doc), a negative synthetic finding with no default change. **Not yet run:** the representative comparison on the production creature and corpus (the corpus mode of the `weight_router_bench` example), which should include the production arm. [`docs/weight-optimiser-routing.md`](docs/weight-optimiser-routing.md). |
 | [#123](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/123) | **Fixed, pending release.** A sampled scorer call used to read and decode the whole corpus to score a twentieth of it; it now fetches only the records it scores, cutting the fixed cost of a screen call from **10 693 ms to 3 423 ms** ([`docs/scorer-fixed-cost.md`](docs/scorer-fixed-cost.md)). The change lives in NEAT-AI-core (`issue-scorer-sampled-read`) and NEAT-AI-scorer (`issue-lamarck-123-sampled-read`); a human must open those two PRs and cut a scorer release before a run picks it up ([#141](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/141)). The whole-run `scorerCallCost` re-measure on an idle box is owed then. |
-| [#267](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/267) | Opt-in, offline easy-record skipping experiment (nothing in the run loop calls it). The synthetic suite has been run: no easy-skip arm beat matched random skipping under the rare-stratum guard, or full data. The representative corpus run has **not** been made. [`docs/easy-record-skipping.md`](docs/easy-record-skipping.md) (see it for how to run). |
 
 ## Repository layout
 
@@ -2216,8 +2208,6 @@ NEAT-AI-Lamarck/
     ├── run.rs
     ├── report.rs
     ├── failed_cache/        # opt-in unsuccessful-candidate cache (issues #88–#94)
-    ├── local_rules/         # opt-in local update-rule experiment (issue #268)
-    ├── record_skip/         # opt-in easy-record skipping experiment (issue #267)
     ├── promote_gate.rs      # screen promote gate, incl. noise-aware (issue #111)
     ├── screen_calibration.rs # screen Δ vs full-corpus Δ (issue #110)
     ├── screen_thresholds.rs # per-strategy screen thresholds (issue #220)
