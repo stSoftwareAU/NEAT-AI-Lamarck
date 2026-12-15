@@ -145,7 +145,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Files mode refuses validation creatures that duplicate each other (same
   fingerprint) and refuses to run without an explicit `OUT_DIR`. Reproduce with
   `cargo run --release --example local_rules_bench`; the method, protocol and
-  results are in [`docs/local-rules.md`](docs/local-rules.md).
+  results were in `docs/local-rules.md` (since removed).
 - **Opt-in offline easy-record skipping experiment (Issue #267).** Adds
   `lamarck/src/record_skip/` (difficulty EWMA schedule with rare-stratum
   protection and revisits, matched random-skip control, paired bootstrap
