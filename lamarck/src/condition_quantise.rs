@@ -4,19 +4,23 @@
 //! NEAT-AI-Forests `forests/src/quantise.rs`; NEAT-AI-core has no shared
 //! helper yet), or takes an explicit override. A new or changed IF condition
 //! is snapped onto the zero-anchored grid `k * factor` after being put in its
-//! canonical positively normalised form: every effective coefficient (a
-//! constant neuron's term counts as `weight * bias`, so thresholds are
-//! ordinary terms) is divided by the largest absolute coefficient. Dividing by
-//! a positive scale never flips the predicate's sign, so the result is the
-//! same predicate at a representable resolution. Positive rescaling alone is
-//! not a change.
+//! canonical positively normalised form. Each term's effective coefficient is
+//! its weight, times the bias for a constant neuron (a zero-bias constant
+//! activates to 0, so its term is 0 and its weight is left alone). As in
+//! Forests, the scale is the largest absolute coefficient of the non-constant
+//! terms; constant (threshold) terms are divided by it but stay on the
+//! absolute grid `k * factor` at any size, so `x > 3.75` is on the 0.05 grid.
+//! Only a condition with no non-constant term takes its scale from the
+//! constants. Dividing by a positive scale never flips the predicate's sign,
+//! so the result is the same predicate at a representable resolution. Positive
+//! rescaling alone is not a change.
 //!
 //! A mutation smaller than half a grid step would round straight back to the
 //! incumbent condition and be sterilised, so when the rounded candidate equals
 //! the rounded incumbent each moved term except the scale term steps one grid
 //! value in the direction of its change (a neighbour move). The scale term
-//! stays exactly ±1 and other terms never pass magnitude 1, so a factor whose
-//! reciprocal is not an integer still yields an on-grid condition.
+//! stays exactly ±1 and other non-constant terms never pass magnitude 1, so a
+//! factor whose reciprocal is not an integer still yields an on-grid condition.
 //!
 //! Nothing is frozen: quantisation constrains the resolution of a proposed
 //! condition, not its ability to evolve. A condition with any frozen condition
@@ -24,11 +28,16 @@
 //! IF neuron alone does not block it: weights of unfrozen synapses are not
 //! frozen values.
 //! Terms that round to zero get weight `0.0`; the finaliser's zero-weight
-//! compaction prunes them later.
+//! compaction prunes them later. A term on frozen structure (a synapse into or
+//! out of a frozen neuron) is never zeroed, because compaction would then
+//! remove a frozen synapse and the candidate would be refused: it keeps the
+//! smallest non-zero grid value of its sign instead.
 //!
 //! Provenance is a neuron tag [`QUANTISE_TAG`] with value
-//! `factor=..,scheme=grid-v1,source=drawn|set,seed=..,corpus=..,originCorpus=..,
-//! mutation=..,experiment=..,origin=..`. The Forests tag
+//! `factor=..,scheme=grid-v1,source=drawn|set,seed=..,[unquantised=true,]corpus=..,
+//! originCorpus=..,mutation=..,experiment=..,origin=..`. `unquantised=true`
+//! marks an accepted changed condition that was left as built (a frozen
+//! condition synapse) and so is not on the factor's grid. The Forests tag
 //! [`FORESTS_QUANTISE_TAG`] is never modified; it is recorded in `origin`.
 
 use crate::neutral_prune::FrozenEdges;
@@ -172,22 +181,27 @@ impl<'a> Index<'a> {
         }
     }
 
-    fn const_scale(&self, from: &str) -> Option<f64> {
+    /// The bias of a constant neuron whose term counts as `weight * bias`.
+    fn const_bias(&self, from: &str) -> Option<f64> {
         let n = self.neurons.get(from)?;
-        (n.neuron_type == "constant" && n.bias.is_finite() && n.bias != 0.0).then_some(n.bias)
+        (n.neuron_type == "constant" && n.bias.is_finite()).then_some(n.bias)
     }
 
     fn idx(&self, uuid: &str) -> &[usize] {
         self.conditions.get(uuid).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    fn terms(&self, c: &CreatureExport, uuid: &str) -> Vec<(String, f64)> {
+    fn terms(&self, c: &CreatureExport, uuid: &str) -> Vec<Term> {
         self.idx(uuid)
             .iter()
             .map(|&i| {
                 let s = &c.synapses[i];
-                let k = self.const_scale(&s.from_uuid).unwrap_or(1.0);
-                (s.from_uuid.clone(), s.weight * k)
+                let bias = self.const_bias(&s.from_uuid);
+                Term {
+                    from: s.from_uuid.clone(),
+                    coef: s.weight * bias.unwrap_or(1.0),
+                    bias,
+                }
             })
             .collect()
     }
@@ -197,22 +211,60 @@ impl<'a> Index<'a> {
             return None;
         }
         let terms = self.terms(c, uuid);
-        let s = scale_of(&terms)?;
-        Some(terms.into_iter().map(|(k, v)| (k, v / s)).collect())
+        let (s, _) = scale_of(&terms)?;
+        Some(terms.into_iter().map(|t| (t.from, t.coef / s)).collect())
+    }
+}
+
+/// One condition term: its effective coefficient and, for a constant neuron, its bias.
+struct Term {
+    from: String,
+    /// `weight * bias` for a constant neuron (0 for a zero bias), else the weight.
+    coef: f64,
+    bias: Option<f64>,
+}
+
+impl Term {
+    fn is_const(&self) -> bool {
+        self.bias.is_some()
+    }
+
+    /// A zero-bias constant: it adds nothing to the condition sum.
+    fn is_dead(&self) -> bool {
+        self.bias == Some(0.0)
     }
 }
 
 /// `(from_uuid, effective coefficient)` of condition synapses into `uuid`, in synapse order.
 pub fn condition_terms(c: &CreatureExport, uuid: &str) -> Vec<(String, f64)> {
-    Index::new(c).terms(c, uuid)
+    Index::new(c)
+        .terms(c, uuid)
+        .into_iter()
+        .map(|t| (t.from, t.coef))
+        .collect()
 }
 
-fn scale_of(terms: &[(String, f64)]) -> Option<f64> {
-    let s = terms.iter().map(|(_, v)| v.abs()).fold(0.0_f64, f64::max);
-    (s.is_finite() && s > 0.0).then_some(s)
+/// The scale (largest absolute coefficient) and whether constant terms are
+/// counted in it. As in Forests it comes from the non-constant terms; only a
+/// condition with no non-zero non-constant term falls back to all terms, and
+/// then every term is clamped to `[-1, 1]`.
+fn scale_of(terms: &[Term]) -> Option<(f64, bool)> {
+    let max = |only_inputs: bool| {
+        terms
+            .iter()
+            .filter(|t| !(only_inputs && t.is_const()))
+            .map(|t| t.coef.abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let s = max(true);
+    if s.is_finite() && s > 0.0 {
+        return Some((s, false));
+    }
+    let s = max(false);
+    (s.is_finite() && s > 0.0).then_some((s, true))
 }
 
-/// Terms divided by the largest absolute coefficient (`None` when not an IF or degenerate).
+/// Terms divided by the scale (`None` when not an IF or degenerate).
 pub fn normalised_condition(c: &CreatureExport, uuid: &str) -> Option<Vec<(String, f64)>> {
     Index::new(c).normalised(c, uuid)
 }
@@ -254,9 +306,35 @@ fn neighbour(q: f64, dir: f64, factor: f64) -> Option<f64> {
     })
 }
 
-/// True when every normalised coefficient is a grid value (a multiple of `factor` or ±1).
+/// True when every normalised coefficient is a grid value: a multiple of
+/// `factor` or ±1 for a clamped term, a multiple of `factor` for a threshold.
 pub fn condition_on_grid(c: &CreatureExport, uuid: &str, factor: f64) -> bool {
-    normalised_condition(c, uuid).is_some_and(|t| t.iter().all(|(_, v)| grid_value(*v, factor)))
+    let index = Index::new(c);
+    if !index.neurons.get(uuid).is_some_and(|n| is_if(n)) {
+        return false;
+    }
+    let terms = index.terms(c, uuid);
+    let Some((s, in_scale)) = scale_of(&terms) else {
+        return false;
+    };
+    terms.iter().all(|t| {
+        let v = t.coef / s;
+        if t.is_const() && !in_scale {
+            on_grid(v, factor)
+        } else {
+            grid_value(v, factor)
+        }
+    })
+}
+
+/// Snap a threshold (constant) term: the absolute grid, no clamp.
+fn snap_absolute(v: f64, factor: f64) -> f64 {
+    round_to_grid(v, factor)
+}
+
+/// The next absolute grid value from `q` in direction `dir`.
+fn neighbour_absolute(q: f64, dir: f64, factor: f64) -> f64 {
+    round_to_grid(q + dir.signum() * factor, factor)
 }
 
 fn to_map(terms: &[(String, f64)]) -> BTreeMap<String, f64> {
@@ -380,22 +458,30 @@ pub fn quantise_against(
             continue;
         }
         let terms = index.terms(candidate, &uuid);
-        let Some(s) = scale_of(&terms) else { continue };
-        let cn: Vec<(String, f64)> = terms.iter().map(|(k, v)| (k.clone(), v / s)).collect();
-        // The scale term is the first term at magnitude 1; it stays exactly ±1.
+        let Some((s, in_scale)) = scale_of(&terms) else {
+            continue;
+        };
+        let cn: Vec<(String, f64)> = terms.iter().map(|t| (t.from.clone(), t.coef / s)).collect();
+        // A threshold stays on the absolute grid; every other term is clamped.
+        let absolute: Vec<bool> = terms.iter().map(|t| t.is_const() && !in_scale).collect();
+        // The scale term is the first clamped term at magnitude 1; it stays exactly ±1.
         let scale_at = cn
             .iter()
-            .position(|(_, v)| (v.abs() - 1.0).abs() <= REL_EPS);
+            .enumerate()
+            .position(|(j, (_, v))| !absolute[j] && (v.abs() - 1.0).abs() <= REL_EPS);
+        let snap_term = |j: usize, v: f64| {
+            if Some(j) == scale_at {
+                v.signum()
+            } else if absolute[j] {
+                snap_absolute(v, factor)
+            } else {
+                snap(v, factor)
+            }
+        };
         let mut q: Vec<f64> = cn
             .iter()
             .enumerate()
-            .map(|(j, (_, v))| {
-                if Some(j) == scale_at {
-                    v.signum()
-                } else {
-                    snap(*v, factor)
-                }
-            })
+            .map(|(j, (_, v))| snap_term(j, *v))
             .collect();
         let q_map = |q: &[f64]| {
             to_map(
@@ -408,9 +494,23 @@ pub fn quantise_against(
 
         let mut keep_incumbent = false;
         if let Some(inc_map) = incumbent.normalised.get(&uuid) {
+            // A key's incumbent term is snapped like its candidate term.
             let inc_q: BTreeMap<String, f64> = inc_map
                 .iter()
-                .map(|(k, v)| (k.clone(), snap(*v, factor)))
+                .map(|(k, v)| {
+                    let abs = cn
+                        .iter()
+                        .position(|(ck, _)| ck == k)
+                        .is_some_and(|j| absolute[j]);
+                    (
+                        k.clone(),
+                        if abs {
+                            snap_absolute(*v, factor)
+                        } else {
+                            snap(*v, factor)
+                        },
+                    )
+                })
                 .collect();
             if !maps_differ(&q_map(&q), &inc_q, 1e-9) {
                 // A sub-step mutation rounded back: step each moved term
@@ -421,16 +521,23 @@ pub fn quantise_against(
                         continue;
                     }
                     let d = cn_map.get(k).unwrap_or(&0.0) - inc_map.get(k).unwrap_or(&0.0);
-                    if d.abs() > REL_EPS
-                        && let Some(next) = neighbour(*qv, d.signum(), factor)
-                    {
+                    if d.abs() <= REL_EPS {
+                        continue;
+                    }
+                    if absolute[j] {
+                        *qv = neighbour_absolute(*qv, d, factor);
+                    } else if let Some(next) = neighbour(*qv, d.signum(), factor) {
                         *qv = next;
                     }
                 }
             }
+            // Guard frozen structure against a new exact zero (see module docs).
+            guard_zeros(&mut q, &cn, idx, candidate, frozen, factor, &terms);
             // Nothing moved off the incumbent's own condition: keep its exact
             // weights so a pure rescale is never emitted as a new candidate.
             keep_incumbent = !maps_differ(&q_map(&q), inc_map, 1e-9);
+        } else {
+            guard_zeros(&mut q, &cn, idx, candidate, frozen, factor, &terms);
         }
 
         let inc_raw: Option<HashMap<&str, f64>> = keep_incumbent
@@ -445,14 +552,18 @@ pub fn quantise_against(
             });
 
         let mut any = false;
-        for (&i, qv) in idx.iter().zip(&q) {
+        for (j, (&i, qv)) in idx.iter().zip(&q).enumerate() {
+            // A zero-bias constant takes no part in the predicate: leave its weight.
+            if terms[j].is_dead() {
+                continue;
+            }
             let from = candidate.synapses[i].from_uuid.as_str();
             let w = if let Some(m) = &inc_raw {
                 m[from]
             } else if *qv == 0.0 {
                 0.0
             } else {
-                match index.const_scale(from) {
+                match terms[j].bias {
                     Some(b) => qv / b,
                     None => *qv,
                 }
@@ -470,6 +581,30 @@ pub fn quantise_against(
         creature,
         quantised,
     })
+}
+
+/// A term that rounded to zero but sits on frozen structure keeps the
+/// smallest non-zero grid value of its sign: an exact zero would be compacted
+/// away and the candidate refused for removing a frozen synapse.
+fn guard_zeros(
+    q: &mut [f64],
+    cn: &[(String, f64)],
+    idx: &[usize],
+    candidate: &CreatureExport,
+    frozen: &FrozenEdges,
+    factor: f64,
+    terms: &[Term],
+) {
+    for (j, qv) in q.iter_mut().enumerate() {
+        let s = &candidate.synapses[idx[j]];
+        if *qv == 0.0
+            && cn[j].1 != 0.0
+            && !terms[j].is_dead()
+            && frozen.blocks(&s.from_uuid, &s.to_uuid, &s.synapse_type)
+        {
+            *qv = cn[j].1.signum() * factor;
+        }
+    }
 }
 
 /// Context for [`stamp_conditions`].
@@ -514,13 +649,14 @@ pub fn stamp_conditions(
     let run = stamp.policy.run_tag(stamp.seed);
     let mutation = stamp.mutation.replace(',', ";");
     for uuid in changed_conditions(previous, current) {
-        if !condition_on_grid(current, &uuid, stamp.policy.factor) {
-            // Left alone (for example a frozen condition synapse): no claim.
-            if let Some(tags) = meta.neuron_tags.get_mut(&uuid) {
-                tags.retain(|t| t.name != QUANTISE_TAG);
-            }
-            continue;
-        }
+        // A changed condition left as built (for example a frozen condition
+        // synapse) is not on the run grid: its tag says so rather than
+        // claiming the factor, and keeps the lineage.
+        let unquantised = if condition_on_grid(current, &uuid, stamp.policy.factor) {
+            ""
+        } else {
+            "unquantised=true,"
+        };
         let (origin_corpus, origin) = match tag_value(meta, &uuid, QUANTISE_TAG) {
             Some(old) => (
                 field(old, "originCorpus")
@@ -540,7 +676,7 @@ pub fn stamp_conditions(
             }
         };
         let value = format!(
-            "{run},corpus={},originCorpus={origin_corpus},mutation={mutation},experiment={},origin={origin}",
+            "{run},{unquantised}corpus={},originCorpus={origin_corpus},mutation={mutation},experiment={},origin={origin}",
             stamp.corpus, stamp.experiment
         );
         meta.upsert_neuron(&uuid, QUANTISE_TAG, value);
@@ -573,6 +709,38 @@ mod tests {
               {{"fromUUID":"h","toUUID":"o","weight":1.0}}]}}"#
         );
         parse_creature_json(&text).unwrap()
+    }
+
+    /// IF neuron `h` with the given condition synapses (`(from, weight)`) and
+    /// constant neurons (`(uuid, bias)`); no branch synapses.
+    fn custom(conds: &[(&str, f64)], consts: &[(&str, f64)]) -> CreatureExport {
+        let neurons: Vec<String> = consts
+            .iter()
+            .map(|(u, b)| format!(r#"{{"type":"constant","uuid":"{u}","bias":{b}}}"#))
+            .chain([
+                r#"{"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"}"#.to_string(),
+                r#"{"type":"output","uuid":"o","bias":0.0,"squash":"IDENTITY"}"#.to_string(),
+            ])
+            .collect();
+        let synapses: Vec<String> = conds
+            .iter()
+            .map(|(f, w)| {
+                format!(r#"{{"fromUUID":"{f}","toUUID":"h","weight":{w},"type":"condition"}}"#)
+            })
+            .chain([r#"{"fromUUID":"h","toUUID":"o","weight":1.0}"#.to_string()])
+            .collect();
+        parse_creature_json(&format!(
+            r#"{{"semanticVersion":"4.0.0","forwardOnly":true,"input":3,"output":1,
+            "neurons":[{}],"synapses":[{}]}}"#,
+            neurons.join(","),
+            synapses.join(",")
+        ))
+        .unwrap()
+    }
+
+    /// Two input terms and no constant (every coefficient is clamped to ±1).
+    fn two(w0: f64, w1: f64) -> CreatureExport {
+        custom(&[("input-0", w0), ("input-1", w1)], &[])
     }
 
     fn cond(w0: f64, wc: f64) -> CreatureExport {
@@ -681,12 +849,12 @@ mod tests {
 
     #[test]
     fn nudge_never_pushes_a_coefficient_past_one() {
-        let inc = cond(1.0, 0.99);
-        let cand = cond(1.0, 0.995);
+        let inc = two(1.0, 0.99);
+        let cand = two(1.0, 0.995);
         let out = quantise_conditions(&inc, &cand, 0.05, &FrozenEdges::default()).unwrap();
         assert!(condition_on_grid(&out.creature, "h", 0.05));
         assert!(approx(w(&out.creature, "input-0"), 1.0));
-        assert!(approx(w(&out.creature, "c1"), 1.0));
+        assert!(approx(w(&out.creature, "input-1"), 1.0));
         assert!(out.creature.synapses.iter().all(|s| s.weight.abs() <= 1.0));
     }
 
@@ -793,15 +961,34 @@ mod tests {
     }
 
     #[test]
-    fn frozen_condition_changed_neuron_gets_no_tag_and_stale_tag_removed() {
+    fn frozen_condition_changed_neuron_is_tagged_unquantised() {
         let prev = cond(0.83, -0.30);
-        let cur = cond(0.83, -0.3127); // off grid: left alone
+        let cur = cond(0.83, -0.3127); // off grid: left as built
+        assert!(!condition_on_grid(&cur, "h", 0.05));
         let mut meta = CreatureMeta::default();
+        meta.upsert_neuron("h", FORESTS_QUANTISE_TAG, "factor=0.05,corpus=fc");
         stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
-        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_none());
-        meta.upsert_neuron("h", QUANTISE_TAG, "factor=0.05,origin=untagged");
-        stamp_conditions(&mut meta, &prev, &cur, &stamp(0.05, "c1"));
-        assert!(tag_value(&meta, "h", QUANTISE_TAG).is_none());
+        let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap().to_string();
+        assert_eq!(
+            v,
+            "factor=0.05,scheme=grid-v1,source=set,seed=7,unquantised=true,corpus=c1,originCorpus=fc,mutation=a;b,experiment=3,origin=forests(factor=0.05;corpus=fc)"
+        );
+        // A stale quantised tag is replaced, keeping its origin.
+        let on = cond(1.0, -0.35);
+        let mut meta = CreatureMeta::default();
+        stamp_conditions(&mut meta, &prev, &on, &stamp(0.05, "c0"));
+        assert!(
+            !tag_value(&meta, "h", QUANTISE_TAG)
+                .unwrap()
+                .contains("unquantised")
+        );
+        stamp_conditions(&mut meta, &on, &cur, &stamp(0.05, "c1"));
+        let v = tag_value(&meta, "h", QUANTISE_TAG).unwrap();
+        assert!(
+            v.contains("unquantised=true,corpus=c1,originCorpus=unknown,"),
+            "{v}"
+        );
+        assert!(v.ends_with("origin=untagged"), "{v}");
     }
 
     #[test]
@@ -829,16 +1016,30 @@ mod tests {
     #[test]
     fn tie_at_one_sub_step_mutation_moves_to_a_neighbour() {
         let f = FrozenEdges::default();
-        let inc = cond(1.0, -1.0);
+        let inc = two(1.0, -1.0);
         for factor in FACTORS {
-            // c1 grows past the old scale: input-0 is the term that moves.
-            let out = quantise_conditions(&inc, &cond(1.0, -1.004), factor, &f).unwrap();
-            assert!(approx(w(&out.creature, "c1"), -1.0), "{factor}");
+            // input-1 grows past the old scale: it becomes the scale term and
+            // input-0 steps one grid value inward.
+            let out = quantise_conditions(&inc, &two(1.0, -1.004), factor, &f).unwrap();
             assert!(
                 approx(w(&out.creature, "input-0"), 1.0 - factor),
                 "{factor}"
             );
-            // c1 shrinks: c1 itself steps inward.
+            assert!(approx(w(&out.creature, "input-1"), -1.0), "{factor}");
+            // input-0 grows: it is the scale, input-1 steps inward.
+            let out = quantise_conditions(&inc, &two(1.004, -1.0), factor, &f).unwrap();
+            assert!(approx(w(&out.creature, "input-0"), 1.0), "{factor}");
+            assert!(
+                approx(w(&out.creature, "input-1"), -1.0 + factor),
+                "{factor}"
+            );
+        }
+        // A threshold term steps one grid value either way, past magnitude 1.
+        let inc = cond(1.0, -1.0);
+        for factor in FACTORS {
+            let out = quantise_conditions(&inc, &cond(1.0, -1.004), factor, &f).unwrap();
+            assert!(approx(w(&out.creature, "input-0"), 1.0), "{factor}");
+            assert!(approx(w(&out.creature, "c1"), -1.0 - factor), "{factor}");
             let out = quantise_conditions(&inc, &cond(1.0, -0.996), factor, &f).unwrap();
             assert!(approx(w(&out.creature, "input-0"), 1.0), "{factor}");
             assert!(approx(w(&out.creature, "c1"), -1.0 + factor), "{factor}");
@@ -848,11 +1049,11 @@ mod tests {
     #[test]
     fn tie_at_two_never_emits_a_pure_rescale() {
         let f = FrozenEdges::default();
-        for cand in [cond(2.0, -2.008), cond(2.0, -1.992)] {
+        for (cand, want) in [(cond(2.0, -2.008), 1.05), (cond(2.0, -1.992), 0.95)] {
             let out = quantise_conditions(&cond(2.0, -2.0), &cand, 0.05, &f).unwrap();
             let n = normalised_condition(&out.creature, "h").unwrap();
             // Not (1, -1), the incumbent's own normalised condition.
-            assert!(n.iter().any(|(_, v)| approx(v.abs(), 0.95)), "{n:?}");
+            assert!(n.iter().any(|(_, v)| approx(v.abs(), want)), "{n:?}");
         }
     }
 
@@ -860,21 +1061,21 @@ mod tests {
     fn factor_not_dividing_one_stays_on_grid_and_is_tagged() {
         let f = FrozenEdges::default();
         for factor in [0.03, 0.07, 0.15, 0.3, 0.4] {
-            let inc = cond(1.0, -0.5);
-            let cand = cond(1.0, -0.56);
+            let inc = two(1.0, -0.5);
+            let cand = two(1.0, -0.56);
             // 0.07 leaves -0.56 on its grid already: nothing to rewrite.
             let out = quantise_conditions(&inc, &cand, factor, &f).map(|o| o.creature);
             let c = out.unwrap_or_else(|| cand.clone());
             assert!(approx(w(&c, "input-0"), 1.0), "{factor}");
-            assert!(w(&c, "c1").abs() <= 1.0, "{factor}");
+            assert!(w(&c, "input-1").abs() <= 1.0, "{factor}");
             assert!(condition_on_grid(&c, "h", factor), "{factor}");
             let mut meta = CreatureMeta::default();
             stamp_conditions(&mut meta, &inc, &c, &stamp(factor, "c1"));
             assert!(tag_value(&meta, "h", QUANTISE_TAG).is_some(), "{factor}");
         }
         // A non-scale term near 1 snaps to ±1 rather than past it.
-        let out = quantise_conditions(&cond(1.0, 0.5), &cond(1.0, 0.98), 0.3, &f).unwrap();
-        assert!(approx(w(&out.creature, "c1"), 1.0));
+        let out = quantise_conditions(&two(1.0, 0.5), &two(1.0, 0.98), 0.3, &f).unwrap();
+        assert!(approx(w(&out.creature, "input-1"), 1.0));
     }
 
     #[test]
@@ -922,5 +1123,113 @@ mod tests {
             tag_value(&back, "h", FORESTS_QUANTISE_TAG),
             Some("factor=0.05,x=1")
         );
+    }
+
+    #[test]
+    fn zero_bias_constant_takes_no_part_in_the_condition() {
+        let f = FrozenEdges::default();
+        let dead = |w0: f64, w1: f64, wc: f64| {
+            custom(
+                &[("input-0", w0), ("input-1", w1), ("c1", wc)],
+                &[("c1", 0.0)],
+            )
+        };
+        // A weight change on a zero-bias constant cannot change the predicate.
+        assert!(changed_conditions(&dead(0.5, 0.3, 2.0), &dead(0.5, 0.3, 2.3)).is_empty());
+        assert!(
+            quantise_conditions(&dead(0.5, 0.3, 2.0), &dead(0.5, 0.3, 2.3), 0.05, &f).is_none()
+        );
+        // The constant is not the scale term and its weight is left alone.
+        let out =
+            quantise_conditions(&dead(0.5, 0.3, 2.0), &dead(0.5, 0.33, 2.0), 0.05, &f).unwrap();
+        assert!(approx(w(&out.creature, "input-0"), 1.0));
+        assert!(approx(w(&out.creature, "input-1"), 0.65));
+        assert_eq!(w(&out.creature, "c1"), 2.0);
+        assert!(condition_on_grid(&out.creature, "h", 0.05));
+        // A condition that is only a dead constant has no scale: nothing to do.
+        let only = custom(&[("c1", 2.0)], &[("c1", 0.0)]);
+        assert!(normalised_condition(&only, "h").is_none());
+    }
+
+    /// The condition sum at `x` under core IF semantics: constants add `weight * bias`.
+    fn sum(c: &CreatureExport, bias: f64, x: f64) -> f64 {
+        w(c, "input-0") * x + w(c, "c1") * bias
+    }
+
+    #[test]
+    fn constant_bias_other_than_one_is_applied_to_the_written_weight() {
+        let f = FrozenEdges::default();
+        // Effective threshold weight * bias: -0.125 * 2.5 = -0.3125 and 0.15 * -2.0 = -0.30.
+        for (bias, inc_w, cand_w, want) in [(2.5, -0.12, -0.1251, -0.16), (-2.0, 0.15, 0.1563, 0.2)]
+        {
+            let inc = custom(&[("input-0", 0.83), ("c1", inc_w)], &[("c1", bias)]);
+            let cand = custom(&[("input-0", 0.83), ("c1", cand_w)], &[("c1", bias)]);
+            let out = quantise_conditions(&inc, &cand, 0.05, &f).unwrap();
+            let q = &out.creature;
+            // The normalised threshold -0.4 is stored as q / bias, not as q.
+            assert!(approx(w(q, "input-0"), 1.0), "{bias}");
+            assert!(approx(w(q, "c1"), want), "{bias}: {}", w(q, "c1"));
+            assert!(condition_on_grid(q, "h", 0.05), "{bias}");
+            // Predicate parity away from the boundary (0.3768 before, 0.4 after).
+            for x in [0.0, 0.1, 0.2, 0.6, 1.0, 5.0] {
+                assert_eq!(
+                    sum(&cand, bias, x) > 0.0,
+                    sum(q, bias, x) > 0.0,
+                    "{bias} x={x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thresholds_above_the_largest_coefficient_stay_on_the_absolute_grid() {
+        let f = FrozenEdges::default();
+        // `x > 3.75` is a Forests-made on-grid condition.
+        let on = cond(1.0, -3.75);
+        assert!(condition_on_grid(&on, "h", 0.05));
+        assert!(!condition_on_grid(&cond(1.0, -3.77), "h", 0.05));
+        // 3.75 -> 3.80 lands on 3.80, with the input coefficient at +1.
+        let out = quantise_conditions(&on, &cond(1.0, -3.80), 0.05, &f)
+            .map(|o| o.creature)
+            .unwrap_or_else(|| cond(1.0, -3.80));
+        assert!(approx(w(&out, "input-0"), 1.0));
+        assert!(approx(w(&out, "c1"), -3.80));
+        // An off-grid 3.77 snaps to 3.75, not to 1/(k * factor).
+        let out = quantise_conditions(&cond(1.0, -3.0), &cond(1.0, -3.77), 0.05, &f).unwrap();
+        assert!(approx(w(&out.creature, "input-0"), 1.0));
+        assert!(approx(w(&out.creature, "c1"), -3.75));
+        // x > 50 -> 50.3 keeps the sign of the input and a grid threshold.
+        let out = quantise_conditions(&cond(1.0, -50.0), &cond(1.0, -50.3), 0.05, &f)
+            .map(|o| o.creature)
+            .unwrap_or_else(|| cond(1.0, -50.3));
+        assert!(approx(w(&out, "input-0"), 1.0));
+        assert!(approx(w(&out, "c1"), -50.3));
+        assert!(condition_on_grid(&out, "h", 0.05));
+        // A sub-step threshold move steps one grid value, never reversing the inequality.
+        let out = quantise_conditions(&cond(1.0, -50.0), &cond(1.0, -50.01), 0.05, &f).unwrap();
+        assert!(approx(w(&out.creature, "input-0"), 1.0));
+        assert!(approx(w(&out.creature, "c1"), -50.05));
+        // Without a non-constant term the constants set the scale (clamped as before).
+        let only = custom(&[("c1", -3.0), ("c2", 1.0)], &[("c1", 1.0), ("c2", 1.0)]);
+        let n = normalised_condition(&only, "h").unwrap();
+        assert!(approx(n[0].1, -1.0) && approx(n[1].1, 1.0 / 3.0));
+    }
+
+    #[test]
+    fn term_on_frozen_structure_is_never_zeroed() {
+        let fz = FrozenEdges::from_creature_json(r#"{"neurons":[{"uuid":"h","frozen":true}]}"#);
+        let mk = |w1: f64| {
+            custom(
+                &[("input-0", 1.0), ("input-1", w1), ("input-2", -0.01)],
+                &[],
+            )
+        };
+        let inc = mk(-0.35);
+        let out = quantise_conditions(&inc, &mk(-0.42), 0.05, &fz).unwrap();
+        assert!(approx(w(&out.creature, "input-1"), -0.40));
+        assert!(approx(w(&out.creature, "input-2"), -0.05));
+        // Unfrozen structure still zeroes the term (pruned later by compaction).
+        let out = quantise_conditions(&inc, &mk(-0.42), 0.05, &FrozenEdges::default()).unwrap();
+        assert_eq!(w(&out.creature, "input-2"), 0.0);
     }
 }

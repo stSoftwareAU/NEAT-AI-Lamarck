@@ -6451,6 +6451,123 @@ mod tests {
         assert_eq!(set.source, FactorSource::Set);
     }
 
+    /// Scores a candidate above the baseline when any of its IF condition
+    /// weights differs from the source creature's.
+    struct ConditionScorer;
+
+    impl DirectoryScorer for ConditionScorer {
+        fn score_directory_sampled(
+            &self,
+            candidates_dir: &Path,
+            _training_data: &Path,
+            _sample: crate::scorer::ScoreSample,
+        ) -> Result<BTreeMap<String, ScoreResult>, crate::scorer::ScorerError> {
+            const BASE_ERROR: f64 = 0.36;
+            let result = |score: f64| ScoreResult {
+                score,
+                error: 1.0 - score,
+                complexity_penalty: 0.0,
+            };
+            let conditions = |text: &str| -> Vec<(String, f64)> {
+                let v: serde_json::Value = serde_json::from_str(text).unwrap();
+                v["synapses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s["type"] == "condition")
+                    .map(|s| {
+                        (
+                            s["fromUUID"].as_str().unwrap().to_string(),
+                            s["weight"].as_f64().unwrap(),
+                        )
+                    })
+                    .collect()
+            };
+            let mut map = BTreeMap::new();
+            map.insert("baseline".into(), result(1.0 - BASE_ERROR));
+            let original =
+                conditions(&fs::read_to_string(candidates_dir.join("baseline.json")).unwrap());
+            for entry in fs::read_dir(candidates_dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                if stem == "baseline" {
+                    continue;
+                }
+                let changed = conditions(&fs::read_to_string(entry.path()).unwrap()) != original;
+                let score = 1.0 - BASE_ERROR + if changed { 0.05 } else { 0.0 };
+                map.insert(stem.to_string(), result(score));
+            }
+            Ok(map)
+        }
+    }
+
+    /// Run wiring of issue #320: an accepted condition change carries the
+    /// neuron tag with the header's factor, and its condition is on that grid.
+    #[test]
+    fn accepted_condition_change_is_quantised_and_tagged_with_the_run_factor() {
+        let dir = tempdir().unwrap();
+        let (creature_path, training) = tiny_setup(dir.path());
+        fs::write(
+            &creature_path,
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {"type":"constant","uuid":"c1","bias":1.0},
+                {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"condition"},
+                {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"negative"},
+                {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"positive"},
+                {"fromUUID":"c1","toUUID":"h","weight":-0.35,"type":"condition"},
+                {"fromUUID":"h","toUUID":"o1","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let mut config = reproducibility_config(creature_path, training, dir.path().join("out"));
+        config.seed = Some(5);
+        config.max_experiments = Some(30);
+        config.focus_neuron = Some("h".into());
+        config.quantise_factor = Some(0.05);
+        let result = run_optimisation(&config, &ConditionScorer).unwrap();
+        let lines = journal_lines(&result.journal_path);
+        let JournalLine::Header(header) = &lines[0] else {
+            panic!("first journal line must be the run header");
+        };
+        let factor = header
+            .quantise
+            .clone()
+            .expect("header records quantise")
+            .factor;
+        assert_eq!(factor, 0.05);
+
+        let best_text = fs::read_to_string(&result.best_path).unwrap();
+        let best = parse_creature_json(&best_text).unwrap();
+        let tags = CreatureMeta::from_creature_json(&best_text);
+        let tag = tags
+            .neuron_tags
+            .get("h")
+            .and_then(|t| {
+                t.iter()
+                    .find(|t| t.name == crate::condition_quantise::QUANTISE_TAG)
+            })
+            .expect("the accepted IF neuron carries the quantise tag")
+            .value
+            .clone();
+        assert!(
+            tag.starts_with(&format!("factor={factor},scheme=grid-v1,source=set,")),
+            "{tag}"
+        );
+        assert!(!tag.contains("unquantised"), "{tag}");
+        assert!(crate::condition_quantise::condition_on_grid(
+            &best, "h", factor
+        ));
+    }
+
     /// Issue #71: an unseeded run must draw, log and record an effective seed.
     #[test]
     fn unseeded_run_records_effective_seed() {

@@ -14,11 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   no factor is claimed to win), or takes `--quantise-factor` in `(0, 1]`. The
   finaliser snaps every new or changed effective IF condition, in its
   positively normalised form, onto that grid before fingerprinting, caching,
-  scoring and promotion on every candidate path. Sub-step changes move to the
-  neighbouring grid point (a term tied with the scale term at magnitude 1
-  steps inward), and nothing is frozen. A condition with a frozen condition
-  synapse is left as built; a frozen IF neuron whose condition synapses are
-  unfrozen is still quantised. The scale term stays exactly ±1, so override
+  scoring and promotion on every candidate path. As in Forests the scale is
+  the largest non-constant coefficient and a threshold stays on the absolute
+  grid at any size (`x > 3.75` is on the 0.05 grid); a zero-bias constant
+  takes no part in the condition and keeps its weight. Sub-step changes move
+  to the neighbouring grid point, and nothing is frozen. A condition with a
+  frozen condition synapse is left as built and tagged `unquantised=true`; a
+  frozen IF neuron whose condition synapses are unfrozen is still quantised,
+  and a term on frozen structure is never rounded to an exact zero (which
+  compaction would remove and the finaliser would refuse). The scale term
+  stays exactly ±1, so override
   factors whose reciprocal is not an integer still land on the grid. The
   incumbent's conditions are indexed once per batch, so the pass is linear in
   the candidate's size. The journal header records

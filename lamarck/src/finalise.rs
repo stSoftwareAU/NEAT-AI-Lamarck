@@ -560,6 +560,43 @@ mod tests {
         assert!(close(typed_weight(&out, "input-1", "condition"), 0.55));
     }
 
+    /// IF neuron `h1` with conditions on input-0, input-1 and a constant `c1`
+    /// (bias 1.0) whose weight is a threshold term below half a grid step.
+    fn if_with_small_threshold(w1: &str) -> CreatureExport {
+        const C1: &str = r#"{"type":"constant","uuid":"c1","bias":1.0}"#;
+        let s = vec![
+            typed_syn("input-0", "condition", "1.0"),
+            typed_syn("input-0", "negative", "1.0"),
+            typed_syn("input-0", "positive", "1.0"),
+            typed_syn("input-1", "condition", w1),
+            typed_syn("c1", "condition", "0.01"),
+            syn("h1", "o1", "1.0"),
+        ];
+        parse_creature_json(&json(&[C1, IF_H1, O1], &s, "")).unwrap()
+    }
+
+    #[test]
+    fn frozen_if_neuron_with_a_small_term_is_quantised_not_refused() {
+        let inc = if_with_small_threshold("-0.35");
+        let cand = if_with_small_threshold("-0.42");
+        let text = r#"{"neurons":[{"uuid":"h1","frozen":true}]}"#;
+        let frozen = FrozenEdges::from_creature_json(text);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        let outcome = f.finalise(&cand);
+        let Finalised::Quantised(out) = outcome else {
+            panic!(
+                "a frozen IF neuron must not turn a scoreable candidate into a refusal: {outcome:?}"
+            );
+        };
+        assert!(close(typed_weight(&out, "input-1", "condition"), -0.40));
+        // The small term keeps the smallest non-zero grid value, not an exact zero.
+        assert!(close(typed_weight(&out, "c1", "condition"), 0.05));
+        // Without frozen structure the same term is zeroed and compacted away.
+        let none = no_frozen();
+        let mut f = Finaliser::new(&inc, &none, policy());
+        assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
+    }
+
     fn orphan(h1_o1: &str) -> CreatureExport {
         let s = vec![
             syn("input-0", "h1", "1.0"),
