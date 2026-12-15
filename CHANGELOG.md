@@ -404,6 +404,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- **The local-rules and easy-record skipping experiments (Issues #268, #267).**
+  Both were opt-in, offline harnesses that nothing in `run_optimisation` or the
+  CLI called, and both recorded a negative synthetic result: the sparse
+  symbolic local update rules lost to sparse backprop at every step count once
+  the meta-search was counted (overall verdict `negative`), and no easy-skip arm
+  beat matched random skipping under the rare-stratum guard, or full data.
+  Deleted: `lamarck/src/local_rules/`, `lamarck/src/record_skip/`, the
+  `local_rules_bench` and `record_skip_bench` examples, their integration tests,
+  `docs/local-rules.md`, `docs/easy-record-skipping.md` and their evidence under
+  `docs/evidence/`. The Added entries for #268 and #267 above keep the
+  findings; the deleted docs are in git history.
+
 - `AggregateKind`, `AggregateNeuron`, `PropagateLayout::aggregates` and
   `PropagateLayout::linearise_aggregates`; neat-core owns aggregate selection.
 
