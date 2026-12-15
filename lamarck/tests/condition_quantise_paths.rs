@@ -48,8 +48,7 @@ const FACTOR: f64 = 0.05;
 
 /// The IF neuron `h`: condition `0.8·x0 − 0.45·x1 + (−0.1 × 2.5)` (off the
 /// 0.05 grid once normalised, as a legacy creature would be), branches on x2
-/// and x3. The branches come from distinct sources so the combination merge,
-/// which keys synapses by endpoints alone, has no role to confuse (#328).
+/// and x3.
 fn incumbent() -> CreatureExport {
     parse_creature_json(INCUMBENT_JSON).unwrap()
 }
@@ -499,6 +498,61 @@ fn a_combination_of_two_condition_moves_is_quantised() {
     );
     check_conditions(&inc, &merged, &combined, FACTOR).unwrap();
     assert!(condition_on_grid(&combined, "h", FACTOR));
+}
+
+#[test]
+fn a_combination_on_same_source_if_branches_is_scored() {
+    let dir = tempfile::tempdir().unwrap();
+    // Both branches come from input-2; input-3 is unused (#328).
+    let mut inc = incumbent();
+    inc.synapses
+        .iter_mut()
+        .find(|s| s.from_uuid == "input-3")
+        .unwrap()
+        .from_uuid = "input-2".into();
+    let members: Vec<Candidate> = generated_batch(&inc)
+        .into_iter()
+        .take(2)
+        .zip([("input-1", -0.4237), ("c1", -0.1263)])
+        .map(|(mut c, (from, w))| {
+            c.creature = with_weight(&inc, from, w);
+            c
+        })
+        .collect();
+    assert_eq!(members.len(), 2);
+    let scores: BTreeMap<String, ScoreResult> = [
+        ("candidate-000".to_string(), result(0.6)),
+        ("candidate-001".to_string(), result(0.6)),
+    ]
+    .into();
+    let frozen = FrozenEdges::default();
+    let scorer = RecordingScorer::default();
+    let combo_dir = dir.path().join("combos");
+    let selection = select_best_with_combinations(
+        &scorer,
+        ComboSelectRequest {
+            training_data: dir.path(),
+            incumbent: &inc,
+            candidates: &members,
+            scores: &scores,
+            baseline: &result(0.5),
+            min_improvement: 1e-6,
+            source_dir: dir.path(),
+            combo_work_dir: &combo_dir,
+            frozen: &frozen,
+            quantise: QuantisePolicy::set(FACTOR),
+        },
+    )
+    .unwrap()
+    .expect("the combination improves");
+    assert_eq!(selection.member_indices.len(), 2, "{selection:?}");
+    let combined =
+        parse_creature_json(&fs::read_to_string(&selection.creature_path).unwrap()).unwrap();
+    let weights = synapse_weights(&combined);
+    for (ty, w) in [("negative", -0.5), ("positive", 0.5)] {
+        let key = ("input-2".to_string(), "h".to_string(), Some(ty.to_string()));
+        assert_eq!(weights.get(&key), Some(&w), "{ty} branch");
+    }
 }
 
 #[test]

@@ -200,8 +200,10 @@ fn neuron_changed(base: &NeuronExport, other: &NeuronExport) -> bool {
         || base.neuron_type != other.neuron_type
 }
 
-fn synapse_key(s: &SynapseExport) -> (String, String) {
-    (s.from_uuid.clone(), s.to_uuid.clone())
+/// A synapse's identity in a merge. An IF neuron may take one synapse per
+/// role from the same source, so the role is part of the key (#328).
+fn synapse_key(s: &SynapseExport) -> (&str, &str, Option<&str>) {
+    (&s.from_uuid, &s.to_uuid, s.synapse_type.as_deref())
 }
 
 /// Merge mutation deltas from `variants` (each a near-clone of `base`) onto `base`.
@@ -265,19 +267,12 @@ pub fn merge_candidate_deltas(
         // New or changed synapses.
         for vs in &variant.synapses {
             let key = synapse_key(vs);
-            let base_syn = base
-                .synapses
-                .iter()
-                .find(|s| s.from_uuid == key.0 && s.to_uuid == key.1);
+            let base_syn = base.synapses.iter().find(|s| synapse_key(s) == key);
             if let Some(bs) = base_syn {
-                if (bs.weight - vs.weight).abs() == 0.0 && bs.synapse_type == vs.synapse_type {
+                if (bs.weight - vs.weight).abs() == 0.0 {
                     continue;
                 }
-                if let Some(existing) = out
-                    .synapses
-                    .iter_mut()
-                    .find(|s| s.from_uuid == key.0 && s.to_uuid == key.1)
-                {
+                if let Some(existing) = out.synapses.iter_mut().find(|s| synapse_key(s) == key) {
                     if (existing.weight - bs.weight).abs() > 0.0
                         && (existing.weight - vs.weight).abs() > 0.0
                     {
@@ -287,13 +282,8 @@ pub fn merge_candidate_deltas(
                         ));
                     }
                     existing.weight = vs.weight;
-                    existing.synapse_type = vs.synapse_type.clone();
                 }
-            } else if !out
-                .synapses
-                .iter()
-                .any(|s| s.from_uuid == key.0 && s.to_uuid == key.1)
-            {
+            } else if !out.synapses.iter().any(|s| synapse_key(s) == key) {
                 out.synapses.push(SynapseExport {
                     from_uuid: vs.from_uuid.clone(),
                     to_uuid: vs.to_uuid.clone(),
@@ -1684,5 +1674,83 @@ mod tests {
         assert!(json.contains("toUuid"));
         let back: StackDampenReport = serde_json::from_str(&json).unwrap();
         assert_eq!(back, report);
+    }
+
+    /// An IF neuron taking two branch synapses from the same source (#328).
+    fn same_source_if() -> CreatureExport {
+        parse_creature_json(
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":2,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h","bias":0.0,"squash":"IF"},
+                {"type":"output","uuid":"o","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h","weight":1.0,"type":"negative"},
+                {"fromUUID":"input-0","toUUID":"h","weight":-0.7,"type":"positive"},
+                {"fromUUID":"input-1","toUUID":"h","weight":0.5,"type":"condition"},
+                {"fromUUID":"h","toUUID":"o","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn weight_of(c: &CreatureExport, from: &str, to: &str, ty: Option<&str>) -> f64 {
+        let hits: Vec<_> = c
+            .synapses
+            .iter()
+            .filter(|s| s.from_uuid == from && s.to_uuid == to && s.synapse_type.as_deref() == ty)
+            .collect();
+        assert_eq!(hits.len(), 1, "{from}->{to} {ty:?}");
+        hits[0].weight
+    }
+
+    fn moved(base: &CreatureExport, from: &str, ty: &str, weight: f64) -> CreatureExport {
+        let mut v = base.clone();
+        v.synapses
+            .iter_mut()
+            .find(|s| s.from_uuid == from && s.synapse_type.as_deref() == Some(ty))
+            .unwrap()
+            .weight = weight;
+        v
+    }
+
+    #[test]
+    fn merge_keeps_same_source_if_branches_when_condition_moves() {
+        let base = same_source_if();
+        crate::validate::validate_creature(&base, "test").unwrap();
+        let variant = moved(&base, "input-1", "condition", 0.8);
+        let merged = merge_candidate_deltas(&base, &[&variant]).unwrap();
+        assert_eq!(merged.synapses.len(), 4);
+        assert_eq!(weight_of(&merged, "input-0", "h", Some("negative")), 1.0);
+        assert_eq!(weight_of(&merged, "input-0", "h", Some("positive")), -0.7);
+        assert_eq!(weight_of(&merged, "input-1", "h", Some("condition")), 0.8);
+        crate::validate::validate_creature(&merged, "test").unwrap();
+    }
+
+    #[test]
+    fn merge_combines_condition_and_branch_moves_on_same_source() {
+        let base = same_source_if();
+        let a = moved(&base, "input-1", "condition", 0.8);
+        let b = moved(&base, "input-0", "positive", -0.3);
+        let merged = merge_candidate_deltas(&base, &[&a, &b]).unwrap();
+        assert_eq!(merged.synapses.len(), 4);
+        assert_eq!(weight_of(&merged, "input-0", "h", Some("negative")), 1.0);
+        assert_eq!(weight_of(&merged, "input-0", "h", Some("positive")), -0.3);
+        assert_eq!(weight_of(&merged, "input-1", "h", Some("condition")), 0.8);
+        crate::validate::validate_creature(&merged, "test").unwrap();
+    }
+
+    #[test]
+    fn merge_still_reports_conflict_on_same_role() {
+        let base = same_source_if();
+        let a = moved(&base, "input-0", "positive", -0.3);
+        let b = moved(&base, "input-0", "positive", 0.4);
+        let err = merge_candidate_deltas(&base, &[&a, &b]).unwrap_err();
+        assert_eq!(
+            err,
+            "synapse input-0->h conflict across combo members (at variant 1)"
+        );
     }
 }
