@@ -148,6 +148,10 @@ struct Cli {
     #[arg(long)]
     seed: Option<u64>,
 
+    /// Quantisation factor for new or changed IF conditions; overrides the seeded per-run draw from 0.01, 0.025, 0.05, 0.10 (issue #320).
+    #[arg(long)]
+    quantise_factor: Option<f64>,
+
     /// Path to the `rust_scorer` binary.
     #[arg(long, default_value = "rust_scorer")]
     scorer: PathBuf,
@@ -548,6 +552,7 @@ fn main() -> ExitCode {
         strategy_priors_half_life_hours: cli.strategy_priors_half_life_hours,
         min_improvement: cli.min_improvement,
         seed: cli.seed,
+        quantise_factor: cli.quantise_factor,
         scorer_path: cli.scorer.clone(),
         output_dir: cli.output_dir,
         preserve_losers: cli.preserve_losers,
