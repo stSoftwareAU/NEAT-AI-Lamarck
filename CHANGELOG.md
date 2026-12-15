@@ -469,6 +469,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Combination merge keeps each IF role's synapse (Issue #328).** The merge
+  keys synapses by `(fromUUID, toUUID, type)`, so a change to one role never
+  overwrites another role's synapse from the same source, and combinations on
+  such creatures are scored instead of being skipped by validation.
 - **Frozen neurons and synapses stay in place (Issue #318).** Every creature
   sent to the scorer (candidates, follow-ups, neutral-prune removals, combos
   and graft replays) now passes a frozen-contract check in the finaliser,
