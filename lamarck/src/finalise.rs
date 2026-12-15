@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn zero_edge_into_aggregate_is_kept() {
-        let mean = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MEAN"}"#;
+        let mean = r#"{"type":"hidden","uuid":"h1","bias":0.0,"squash":"MINIMUM"}"#;
         let inc = parse_creature_json(&json(&[mean, O1], &base_synapses(), "")).unwrap();
         let mut s = base_synapses();
         s.push(syn("input-1", "h1", "0.0"));
@@ -678,21 +678,39 @@ mod tests {
         json(&[H1, O1], &s, "")
     }
 
+    /// The frozen candidate of [`frozen_incumbent_json`]: a scored edit plus a
+    /// new zero edge that compaction would drop.
+    fn frozen_edge_candidate(inc: &CreatureExport) -> CreatureExport {
+        let mut c = inc.clone();
+        c.synapses[1].weight = 1.5;
+        c.synapses.push(neat_core::SynapseExport {
+            weight: 0.0,
+            ..c.synapses[0].clone()
+        });
+        c.synapses[3].from_uuid = "input-1".to_string();
+        c.synapses[3].to_uuid = "h1".to_string();
+        c
+    }
+
+    /// Clear the `frozen` flags `neat-core` reads off a parsed creature, so a
+    /// test can exercise Lamarck's own [`FrozenEdges`] guard on its own.
+    /// `neat-core` 0.44 refuses a rewrite that breaks a creature's frozen
+    /// topology itself, which would otherwise answer before the guard runs.
+    fn without_core_frozen_flags(mut c: CreatureExport) -> CreatureExport {
+        for n in &mut c.neurons {
+            n.frozen = None;
+        }
+        for s in &mut c.synapses {
+            s.frozen = None;
+        }
+        c
+    }
+
     #[test]
     fn frozen_edge_guard_refuses_and_control_compacts() {
         let text = frozen_incumbent_json();
-        let inc = parse_creature_json(&text).unwrap();
-        let cand = {
-            let mut c = inc.clone();
-            c.synapses[1].weight = 1.5;
-            c.synapses.push(neat_core::SynapseExport {
-                weight: 0.0,
-                ..c.synapses[0].clone()
-            });
-            c.synapses[3].from_uuid = "input-1".to_string();
-            c.synapses[3].to_uuid = "h1".to_string();
-            c
-        };
+        let inc = without_core_frozen_flags(parse_creature_json(&text).unwrap());
+        let cand = frozen_edge_candidate(&inc);
         let frozen = FrozenEdges::from_creature_json(&text);
         let mut f = Finaliser::new(&inc, &frozen, policy());
         match f.finalise(&cand) {
@@ -702,6 +720,19 @@ mod tests {
         let none = no_frozen();
         let mut f = Finaliser::new(&inc, &none, policy());
         assert!(matches!(f.finalise(&cand), Finalised::Compacted(_)));
+    }
+
+    #[test]
+    fn core_frozen_topology_gate_leaves_the_candidate_uncompacted() {
+        // With the `frozen` flags `neat-core` reads intact, core declines to
+        // compact the creature at all, so the zero edge stays and the
+        // candidate is kept as it came.
+        let text = frozen_incumbent_json();
+        let inc = parse_creature_json(&text).unwrap();
+        let cand = frozen_edge_candidate(&inc);
+        let frozen = FrozenEdges::from_creature_json(&text);
+        let mut f = Finaliser::new(&inc, &frozen, policy());
+        assert_eq!(f.finalise(&cand), Finalised::Kept);
     }
 
     #[test]
