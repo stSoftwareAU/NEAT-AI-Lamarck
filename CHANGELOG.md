@@ -12,11 +12,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   focus neuron is IF, `fill_opening` now offers the top-ranked source as a
   `condition`-typed structural add straight after its untyped add, at the same
   weight (`structural add <from> -> <focus>[condition] w=...`). It takes the
-  slot of that source's 2x-scale untyped add and is skipped for a source that
+  slot of that source's 2x-scale untyped add, but only when the condition
+  proposal joins the batch, and is skipped for a source that
   already holds a condition synapse into the focus; a source linked only
   through another role is still proposed. `add_typed_synapse` writes the role,
-  and the synapse sort key and graft edge fingerprint are now role aware
-  `(from, to, role)`, so the new synapse lands in validator order beside an
+  the synapse sort key is now `(from, to, role)`, the batch dedup fingerprint
+  (`candidate_fingerprint`) hashes a synapse's role, and graft edge presence
+  checks the role of a typed graft edge, so the new synapse lands in validator order beside an
   existing edge of another role. A recorded graft keeps `synapse_type` and the
   id `edge:<from>-><to>[condition]` (untyped ids are unchanged); a typed graft
   is present only when an edge with that role exists, and replay re-quantises

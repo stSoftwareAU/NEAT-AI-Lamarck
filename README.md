@@ -505,7 +505,7 @@ The finaliser quantises every new or changed effective IF condition before the c
 - Untouched conditions, branch weights and all other weights are left alone.
 - A change that would round back to the incumbent's condition moves to the neighbouring grid point instead, so small mutations are not sterilised. Every moved term except the scale term steps one grid value in the direction of its change (a non-constant term never passes magnitude 1). If nothing can move, the incumbent's exact weights are kept, so a pure rescale of the incumbent is never scored. Candidates that then collapse to the same creature are deduplicated.
 - Nothing is frozen: the grid limits resolution, not evolvability. A condition with any frozen condition synapse is left exactly as it is; a frozen IF neuron alone does not block it, because the weights of its unfrozen synapses are not frozen values (issue #318). A changed condition left off the grid this way is tagged `unquantised=true` rather than claiming the factor. A term on frozen structure (a synapse into or out of a frozen neuron) is never rounded to an exact zero, which compaction would remove and the finaliser would refuse; it keeps the smallest non-zero grid value of its sign.
-- Structural add can propose a condition term. When the focus is an IF neuron, the opening batch offers the top-ranked unused source as a new `condition` synapse at the strategy's usual weight, in the slot of that source's doubled-scale untyped edge, and the finaliser quantises it like any other changed condition (issue #325). A source that already holds a condition synapse into the focus is not proposed.
+- Structural add can propose a condition term. When the focus is an IF neuron, the opening batch offers the top-ranked unused source as a new `condition` synapse at the strategy's usual weight, in the slot of that source's doubled-scale untyped edge (only when the condition proposal joins the batch), and the finaliser quantises it like any other changed condition (issue #325). A source that already holds a condition synapse into the focus is not proposed.
 
 Provenance:
 
@@ -556,7 +556,8 @@ already refuses a backward edge at the point of insertion; `neurons` and
 expected counts.
 
 Rule 25 of the shared rules requires synapses sorted by their compiled
-`(from, to)` index pair, so new edges are **inserted in canonical order** rather
+`(from, to, role)` index triple (the role is the synapse type, and an untyped
+synapse sorts as standard), so new edges are **inserted in canonical order** rather
 than appended (`structural::insert_synapse_ordered`).
 
 ### Memetic records survive structure changes (issues #197, #199)
@@ -911,7 +912,7 @@ flowchart LR
 | `stats_weight` | Weight nudge on the best incoming source, direction from its correlation with the error, magnitude scaled by the source's standard deviation. |
 | `stats_bias` | Bias step scaled by the measured pre-activation spread, pushed away from saturation. |
 | `stats_skew_bias` | Output-focus bias stepped a quarter of the way from the target's mean towards its median when `\|skewness\| ≥ 0.25`, damped by the target's excess kurtosis and skipped when the neuron is saturated. |
-| `structural_add` | New upstream synapse from a residual-ranked unused source, weight from a fraction of the residual OLS coefficient. |
+| `structural_add` | New upstream synapse from a residual-ranked unused source, weight from a fraction of the residual OLS coefficient. On an IF focus it also proposes the top-ranked source as a new `condition` term (issue #325). |
 | `structural_add_neuron` | New hidden neuron bridging top residual sources into the focus, squash chosen from the residual sign and observation scale; falls back to splitting the strongest incoming synapse. |
 | `structural_weaken` | Halves the weight of the smallest-magnitude incoming synapse. |
 | `random` | Random bias or weight delta within ±0.05. |

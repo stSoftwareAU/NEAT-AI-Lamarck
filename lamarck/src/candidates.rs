@@ -519,16 +519,18 @@ fn fill_opening(
         OLS_WEIGHT_FRACTION,
     ));
     let if_focus = focus_is_if(ctx);
-    if if_focus && !batch.is_full() {
-        batch.push(build_structural_add_scaled_gated(
-            ctx,
-            ranked,
-            0,
-            OLS_WEIGHT_FRACTION,
-            true,
-            Some("condition"),
-        ));
-    }
+    let condition_taken = if_focus
+        && !batch.is_full()
+        && batch
+            .push(build_structural_add_scaled_gated(
+                ctx,
+                ranked,
+                0,
+                OLS_WEIGHT_FRACTION,
+                true,
+                Some("condition"),
+            ))
+            .accepted();
     // Explicitly try hooking an unused previous hidden into the focus even when
     // its probe score is still zero (unmeasured prior).
     if let Some(hid_i) = first_previous_hidden_index(ranked)
@@ -583,8 +585,9 @@ fn fill_opening(
         if batch.is_full() {
             break;
         }
-        // The condition proposal above took the slot the 2x scale would use.
-        if if_focus && idx == 0 {
+        // When the condition proposal joined the batch, it takes the slot the
+        // 2x scale would use.
+        if condition_taken && idx == 0 {
             continue;
         }
         batch.push(build_structural_add_scaled(ctx, ranked, idx, scale));
