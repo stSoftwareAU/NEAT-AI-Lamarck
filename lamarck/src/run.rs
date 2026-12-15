@@ -757,6 +757,23 @@ pub struct RunHeaderRecord {
     /// Budgets resolved from those dimensions and the wall clock (issue #223).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budgets: Option<ResolvedBudgetsRecord>,
+    /// IF-condition quantisation the run used (issue #320). `None` only in
+    /// journals written before #320.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantise: Option<QuantiseRecord>,
+}
+
+/// The per-run IF-condition quantisation factor, how it was chosen and the
+/// scheme it belongs to (issue #320).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuantiseRecord {
+    /// Grid factor applied to new or changed IF conditions.
+    pub factor: f64,
+    /// Whether the factor was drawn from the seed or set by the caller.
+    pub source: crate::condition_quantise::FactorSource,
+    /// Quantisation scheme identifier.
+    pub scheme: String,
 }
 
 /// Dimensions of the creature a run was handed (issue #223).
@@ -857,7 +874,18 @@ impl RunHeaderRecord {
             config,
             creature: None,
             budgets: None,
+            quantise: None,
         }
+    }
+
+    /// Record the run's IF-condition quantisation policy (issue #320).
+    pub fn with_quantise(mut self, policy: crate::condition_quantise::QuantisePolicy) -> Self {
+        self.quantise = Some(QuantiseRecord {
+            factor: policy.factor,
+            source: policy.source,
+            scheme: crate::condition_quantise::SCHEME.to_string(),
+        });
+        self
     }
 
     /// Record the creature the run was handed and the budgets it resolved.
@@ -1455,6 +1483,12 @@ pub fn run_optimisation_cancellable(
             "seed {seed} (drawn from OS entropy; replay this run with --seed {seed})"
         )),
     }
+    let quantise = crate::condition_quantise::resolve(config.quantise_factor, seed)?;
+    log::info(&format!(
+        "condition quantise factor {} ({})",
+        quantise.factor,
+        quantise.source.label()
+    ));
 
     // Never modify the supplied file — work from in-memory / output copies.
     fs::write(&best_path, &original_text).map_err(|e| e.to_string())?;
@@ -1484,7 +1518,8 @@ pub fn run_optimisation_cancellable(
             RunConfigRecord::from_config(config, baseline_policy.drift_epsilon),
             unix_now(),
         )
-        .with_scale(creature_scale, resolved_budgets),
+        .with_scale(creature_scale, resolved_budgets)
+        .with_quantise(quantise),
     )?;
     log::info(&format!(
         "ensuring observations-{} (inputs={} outputs={})",
@@ -1746,6 +1781,7 @@ pub fn run_optimisation_cancellable(
                 deadline: graft_deadline,
                 min_improvement: config.min_improvement,
                 baseline_hint: baseline_hint.as_ref(),
+                quantise,
             },
         ) {
             Ok(replay) => {
@@ -1761,6 +1797,18 @@ pub fn run_optimisation_cancellable(
                             strategy: CandidateStrategy::StructuralAdd,
                             focus_neuron: "(graft-replay)",
                             experiment: experiments,
+                        },
+                    );
+                    crate::condition_quantise::stamp_conditions(
+                        &mut creature_meta,
+                        &pre_graft,
+                        &incumbent,
+                        &crate::condition_quantise::ConditionStamp {
+                            policy: quantise,
+                            seed,
+                            corpus: &observations.corpus_identity,
+                            mutation: "graft-replay",
+                            experiment: experiments as usize,
                         },
                     );
                     // Phase-G rewrites the incumbent before the loop starts —
@@ -2422,7 +2470,7 @@ pub fn run_optimisation_cancellable(
             }
         }
         // Finalise once per completed candidate, before fingerprint, cache key and scoring.
-        let mut finaliser = crate::finalise::Finaliser::new(&incumbent, &frozen);
+        let mut finaliser = crate::finalise::Finaliser::new(&incumbent, &frozen, quantise);
         candidates = finaliser.finalise_candidates(candidates);
         let mut cache_skipped = None;
         let mut cache_deduplicated = None;
@@ -3019,6 +3067,7 @@ pub fn run_optimisation_cancellable(
                 source_dir,
                 combo_work_dir: &combo_dir,
                 frozen: &frozen,
+                quantise,
             },
         ) {
             Ok(s) => s,
@@ -3266,6 +3315,31 @@ pub fn run_optimisation_cancellable(
                     strategy,
                     focus_neuron: &winner_focus,
                     experiment: experiments,
+                },
+            );
+            let winning_mutation = {
+                let names: Vec<&str> = sel
+                    .member_indices
+                    .iter()
+                    .filter_map(|&i| candidates.get(i))
+                    .map(|c| c.provenance.mutation.as_str())
+                    .collect();
+                if names.is_empty() {
+                    sel.stem.clone()
+                } else {
+                    names.join("+")
+                }
+            };
+            crate::condition_quantise::stamp_conditions(
+                &mut creature_meta,
+                &previous,
+                &incumbent,
+                &crate::condition_quantise::ConditionStamp {
+                    policy: quantise,
+                    seed,
+                    corpus: &observations.corpus_identity,
+                    mutation: &winning_mutation,
+                    experiment: experiments as usize,
                 },
             );
             let tagged = serialize_creature_with_meta(&incumbent, &creature_meta)?;
@@ -6343,6 +6417,38 @@ mod tests {
             .filter(|l| !l.trim().is_empty())
             .map(|l| JournalLine::parse(l).expect("journal line parses"))
             .collect()
+    }
+
+    /// Issue #320: the header records the quantisation factor, drawn or set.
+    #[test]
+    fn journal_header_records_the_quantise_factor() {
+        use crate::condition_quantise::FactorSource;
+        let header_for = |factor: Option<f64>| {
+            let dir = tempdir().unwrap();
+            let (creature_path, training) = tiny_setup(dir.path());
+            let mut config =
+                reproducibility_config(creature_path, training, dir.path().join("out"));
+            config.quantise_factor = factor;
+            let scorer = ScriptedScorer {
+                calls: Arc::new(Mutex::new(0)),
+            };
+            let result = run_optimisation(&config, &scorer).unwrap();
+            let lines = journal_lines(&result.journal_path);
+            let JournalLine::Header(header) = &lines[0] else {
+                panic!("first journal line must be the run header");
+            };
+            header.quantise.clone().expect("header records quantise")
+        };
+        let drawn = header_for(None);
+        assert!(
+            [0.01, 0.025, 0.05, 0.1].contains(&drawn.factor),
+            "{drawn:?}"
+        );
+        assert_eq!(drawn.source, FactorSource::Drawn);
+        assert_eq!(drawn.scheme, crate::condition_quantise::SCHEME);
+        let set = header_for(Some(0.2));
+        assert_eq!(set.factor, 0.2);
+        assert_eq!(set.source, FactorSource::Set);
     }
 
     /// Issue #71: an unseeded run must draw, log and record an effective seed.

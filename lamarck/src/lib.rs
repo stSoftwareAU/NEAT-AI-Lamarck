@@ -12,6 +12,7 @@ pub mod cancel;
 pub mod candidates;
 pub mod chunks;
 pub mod combos;
+pub mod condition_quantise;
 pub mod config;
 pub mod failed_cache;
 pub mod finalise;
