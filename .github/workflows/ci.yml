@@ -167,6 +167,12 @@ jobs:
       - name: Refuse floating package installs in workflow steps (Issue #169)
         run: ./scripts/check-workflow-npm-pins.sh
 
+      - name: WHAT — workflow Deno pin gate behaviour (Deno migration phase 0)
+        run: ./scripts/test-check-workflow-deno-pin.sh
+
+      - name: Require setup-deno to install the Deno pinned in .deno-version
+        run: ./scripts/check-workflow-deno-pin.sh
+
       - name: WHAT — workflow container pin gate behaviour (Issue #212)
         run: ./scripts/test-check-workflow-container-pins.sh
 
@@ -281,7 +287,7 @@ jobs:
       - name: Install Deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed  # v2.0.5
         with:
-          deno-version: v2.x
+          deno-version-file: .deno-version
 
       - name: WHAT — typescript-check gate behaviour (Issue #167)
         run: ./scripts/test-typescript-check.sh
