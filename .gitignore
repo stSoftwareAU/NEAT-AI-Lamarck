@@ -3,6 +3,7 @@
 *~
 !.gitignore
 !.gitattributes
+!.deno-version
 !.github/
 !.cargo/
 !.cargo/config.toml
