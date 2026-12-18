@@ -104,6 +104,7 @@ The repository has no `CODING-STANDARDS.md`, so the reviewer used `CONTRIBUTING.
   - Red on unfixed base: `Json(Error("invalid type: null, expected f64", line: 161, column: 8))`.
 - **Modified** `lamarck/tests/observation_quantiles.rs::error_results_match_the_pre_change_implementation` (added on Develop by #348 after this PR started).
   - Change: case 1 pinned the #343 bug (a cache built from non-finite records failed to reload). It now asserts that this cache reloads and is reused (same `createdAtUnix`).
+  - Obsolete base behaviour: a cache built from non-finite records fails to reload with `ObservationsError::Json` (the #343 bug, labelled "pre-existing, tracked in #343" on Develop). Remaining behaviour: a truncated cache still gives the JSON error and is regenerated. Covering test: `lamarck/tests/observation_quantiles.rs::error_results_match_the_pre_change_implementation`.
   - The corrupt-cache path keeps its coverage with a fixture that does not depend on the bug: the cache is truncated, the `ObservationsError::Json` line, column, class, text and Display are compared with serde's parse of the same text, and `ensure_statistics` regenerates it with stats bit-identical to the legacy scan.
 - **Unchanged** `cached_statistics_match_the_pre_change_scan_field_for_field`: it still passes, and the ScalarStats stay bit-identical to the legacy scan.
 - **Results on the final head:**
