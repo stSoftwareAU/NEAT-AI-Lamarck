@@ -207,6 +207,83 @@ impl From<serde_json::Error> for ObservationsError {
     }
 }
 
+/// Quantile probabilities recorded in [`ScalarStats::quantiles`], ascending.
+const QUANTILE_PROBABILITIES: [f64; 7] = [0.01, 0.05, 0.25, 0.50, 0.75, 0.95, 0.99];
+
+/// The seven [`ScalarStats::quantiles`] of a column's reservoir sample (Issue #341).
+///
+/// Each entry is the sample element at rank `round((n - 1) * p)` in ascending
+/// order, exactly as the pre-#341 full sort gave it, but found by multi-rank
+/// partial selection on a scratch copy, so the cost is linear in the sample
+/// rather than `n log n`. `samples` is never reordered, so repeated calls give
+/// identical bits.
+///
+/// `samples` must be finite: `OnlineMoment::push` drops non-finite values
+/// before they reach the reservoir. As with the pre-#341 sort, the comparator is
+/// only a total order for finite input, so a NaN gives unspecified ranks. The
+/// output, including the sign of a zero quantile, equals a stable ascending
+/// sort of `samples`. An empty `samples` gives all `0.0`.
+pub fn sample_quantiles(samples: &[f32]) -> [f64; 7] {
+    if samples.is_empty() {
+        return [0.0; 7];
+    }
+    let len = samples.len();
+    let ranks =
+        QUANTILE_PROBABILITIES.map(|p| (((len as f64 - 1.0) * p).round() as usize).min(len - 1));
+    let mut scratch = samples.to_vec();
+    select_ranks(&mut scratch, 0, &ranks);
+
+    // Finite values that compare equal are bit-identical, except +0.0 and -0.0.
+    // A stable sort places the zero run after the `L` strictly negative values,
+    // in original order, so rank `r` inside that run is the `(r - L)`-th zero
+    // of `samples`.
+    let mut negatives: Option<usize> = None;
+    let mut quantiles = [0.0; 7];
+    for (quantile, &rank) in quantiles.iter_mut().zip(ranks.iter()) {
+        let value = scratch[rank];
+        *quantile = if value == 0.0 {
+            let below =
+                *negatives.get_or_insert_with(|| samples.iter().filter(|&&v| v < 0.0).count());
+            let zero_index = rank - below;
+            f64::from(
+                *samples
+                    .iter()
+                    .filter(|&&v| v == 0.0)
+                    .nth(zero_index)
+                    .expect("the zero run holds every rank that selected a zero"),
+            )
+        } else {
+            f64::from(value)
+        };
+    }
+    quantiles
+}
+
+/// Places every rank in `ranks` at its sorted position within `slice`.
+///
+/// `ranks` are absolute, ascending, and lie in `offset..offset + slice.len()`.
+/// The middle rank is selected first, which splits the slice so that each side
+/// only needs the ranks on its own side. Duplicate ranks are selected once.
+fn select_ranks(slice: &mut [f32], offset: usize, ranks: &[usize]) {
+    if ranks.is_empty() || slice.len() <= 1 {
+        return;
+    }
+    let mid = ranks.len() / 2;
+    let pivot = ranks[mid];
+    let k = pivot - offset;
+    slice.select_nth_unstable_by(k, compare_samples);
+    let (left, right) = slice.split_at_mut(k);
+    let below = ranks.partition_point(|&r| r < pivot);
+    let above = ranks.partition_point(|&r| r <= pivot);
+    select_ranks(left, offset, &ranks[..below]);
+    select_ranks(&mut right[1..], pivot + 1, &ranks[above..]);
+}
+
+/// The pre-#341 comparator: `partial_cmp`, with incomparable pairs treated as equal.
+fn compare_samples(a: &f32, b: &f32) -> std::cmp::Ordering {
+    a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+}
+
 /// Online central-moment accumulator (Welford, extended to third/fourth order).
 #[derive(Debug, Clone)]
 struct OnlineMoment {
@@ -310,15 +387,6 @@ impl OnlineMoment {
         } else {
             0.0
         };
-        let mut sorted = self.samples.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let q = |p: f64| -> f64 {
-            if sorted.is_empty() {
-                return 0.0;
-            }
-            let idx = ((sorted.len() as f64 - 1.0) * p).round() as usize;
-            f64::from(sorted[idx.min(sorted.len() - 1)])
-        };
         ScalarStats {
             count: self.count,
             mean: self.mean,
@@ -333,15 +401,7 @@ impl OnlineMoment {
             rms,
             skewness,
             excess_kurtosis,
-            quantiles: [
-                q(0.01),
-                q(0.05),
-                q(0.25),
-                q(0.50),
-                q(0.75),
-                q(0.95),
-                q(0.99),
-            ],
+            quantiles: sample_quantiles(&self.samples),
         }
     }
 }
