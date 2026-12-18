@@ -369,7 +369,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   only for 100-sample columns. Measurements are in
   [`docs/observation-quantiles.md`](docs/observation-quantiles.md). The
   differential test `lamarck/tests/observation_quantiles.rs` checks the new code
-  against the pre-change code bit for bit, and the
+  against the pre-change code bit for bit and pins its error results to the pre-change behaviour, and the
   `observation_quantiles_bench` and `observation_statistics_bench` examples
   measure it.
 - **neat-core pin moves to v0.44.1, which removes the `MEAN` squash.** The

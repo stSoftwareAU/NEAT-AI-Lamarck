@@ -7,8 +7,8 @@
 //! the fixture, the size and the index so a mismatch can be located directly.
 
 use neat_ai_lamarck::observations::{
-    ObservationsStatistics, ScalarStats, StatsMode, ensure_statistics, generate_statistics,
-    load_statistics, sample_quantiles, statistics_path,
+    ObservationsError, ObservationsStatistics, ScalarStats, StatsMode, ensure_statistics,
+    generate_statistics, load_statistics, sample_quantiles, statistics_path,
 };
 use neat_core::TrainingDataConfig;
 use std::fs;
@@ -435,4 +435,105 @@ fn regenerating_gives_identical_statistics() {
         "warm reuse must equal the loaded cache file"
     );
     assert_eq!(reused.created_at_unix, second.created_at_unix);
+}
+
+/// The error half of the differential (Issue #341). The JSON reload case is
+/// compared with parsing the legacy-built document, the I/O case with the OS's
+/// own error for the same call, and the malformed-corpus case is pinned as
+/// literal text. `sample_quantiles` and `finish` are infallible, so these pin
+/// error behaviour the change must not alter.
+#[test]
+fn error_results_match_the_pre_change_implementation() {
+    let config = TrainingDataConfig::new(4, 2);
+
+    // 1. Reload failure after non-finite records (pre-existing, tracked in #343).
+    let columns = corpus_columns(10_001);
+    let dir = tempdir().unwrap();
+    write_corpus(dir.path(), &columns);
+    let generated = generate_statistics(dir.path(), &config, StatsMode::Full, None, false).unwrap();
+    let mut expected: ObservationsStatistics = generated.clone();
+    expected.inputs = columns[..4].iter().map(|c| legacy_stats(c)).collect();
+    expected.outputs = columns[4..].iter().map(|c| legacy_stats(c)).collect();
+    let legacy_text = serde_json::to_string_pretty(&expected).unwrap();
+    let legacy_err = serde_json::from_str::<ObservationsStatistics>(&legacy_text)
+        .expect_err("the legacy-built document must not parse back (NaN written as null)");
+    match load_statistics(&statistics_path(dir.path(), StatsMode::Full)) {
+        Err(ObservationsError::Json(e)) => {
+            assert_eq!(e.line(), legacy_err.line(), "reload error line");
+            assert_eq!(e.column(), legacy_err.column(), "reload error column");
+            assert_eq!(e.classify(), legacy_err.classify(), "reload error class");
+            assert_eq!(e.to_string(), legacy_err.to_string(), "reload error text");
+            assert_eq!(
+                ObservationsError::Json(e).to_string(),
+                format!("observations JSON error: {legacy_err}")
+            );
+        }
+        other => panic!("expected a JSON reload error, got {other:?}"),
+    }
+    let regenerated = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false)
+        .expect("a corrupt cache is regenerated");
+    for (index, column) in columns[..4].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("regenerated input {index}"),
+            &regenerated.inputs[index],
+            &legacy_stats(column),
+        );
+    }
+    for (index, column) in columns[4..].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("regenerated output {index}"),
+            &regenerated.outputs[index],
+            &legacy_stats(column),
+        );
+    }
+
+    // 2. Write failure after finalisation: a directory sits where the cache goes.
+    let dir = tempdir().unwrap();
+    write_corpus(dir.path(), &corpus_columns(10_000));
+    let blocked = statistics_path(dir.path(), StatsMode::Full);
+    fs::create_dir(&blocked).unwrap();
+    let reference = fs::File::create(&blocked).expect_err("creating a file over a directory fails");
+    let want_text = format!("observations I/O error: {reference}");
+    let results = [
+        generate_statistics(dir.path(), &config, StatsMode::Full, None, false),
+        ensure_statistics(dir.path(), &config, StatsMode::Full, None, false),
+    ];
+    for (which, result) in results.into_iter().enumerate() {
+        match result {
+            Err(ObservationsError::Io(e)) => {
+                assert_eq!(e.kind(), reference.kind(), "call {which}: error kind");
+                assert_eq!(
+                    ObservationsError::Io(e).to_string(),
+                    want_text,
+                    "call {which}: error text"
+                );
+            }
+            other => panic!("call {which}: expected an I/O error, got {other:?}"),
+        }
+    }
+
+    // 3. Malformed corpus: three whole records plus two trailing bytes.
+    let dir = tempdir().unwrap();
+    let mut bytes = Vec::new();
+    for _ in 0..3 * 6 {
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    fs::write(dir.path().join("0.bin"), bytes).unwrap();
+    match generate_statistics(dir.path(), &config, StatsMode::Full, None, false) {
+        Err(ObservationsError::Training(text)) => {
+            assert_eq!(
+                text,
+                format!(
+                    "File {} has size 74 bytes which is not a multiple of record size 24",
+                    dir.path().join("0.bin").display()
+                )
+            );
+        }
+        other => panic!("expected a training error, got {other:?}"),
+    }
+    assert!(
+        !statistics_path(dir.path(), StatsMode::Full).exists(),
+        "no statistics file for a malformed corpus"
+    );
 }
