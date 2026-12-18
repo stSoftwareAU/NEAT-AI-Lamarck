@@ -1064,4 +1064,50 @@ mod tests {
         let reused = ensure_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
         assert_eq!(reused.created_at_unix, 7);
     }
+
+    /// Three fully finite records (0, 1, 2) and two partly non-finite records
+    /// (3, 4). The fully finite records are summed in the column sums and then
+    /// merged with the per-pair sums from the partly non-finite records. If the
+    /// fully finite records were dropped, each pair would see one record and
+    /// give 0. Using only complete records would give r(b,t) = 1.0.
+    #[test]
+    fn pairwise_correlations_merge_finite_and_non_finite_records() {
+        let dir = tempdir().unwrap();
+        let nan = f32::NAN;
+        let inf = f32::INFINITY;
+        write_bin(
+            dir.path(),
+            "0.bin",
+            &[
+                1.0, 2.0, 1.0, //
+                2.0, 4.0, 2.0, //
+                3.0, 6.0, 3.0, //
+                nan, 1.0, 5.0, //
+                4.0, inf, 4.0,
+            ],
+        );
+        let config = TrainingDataConfig::new(2, 1);
+        let generated =
+            generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+
+        let tol = 1e-12;
+        // input_target_correlations is [r(a,t), r(b,t)].
+        let targets = &generated.input_target_correlations;
+        assert_eq!(targets.len(), 2);
+        // r(a,t) over records 0, 1, 2, 4.
+        assert!((targets[0] - 1.0).abs() < tol, "r(a,t) {}", targets[0]);
+        // r(b,t) over records 0..=3.
+        assert!(
+            (targets[1] + 0.24206536647461385).abs() < tol,
+            "r(b,t) {}",
+            targets[1]
+        );
+
+        // input_correlations is [aa, ab, bb]. ab uses records 0, 1, 2.
+        let inputs = &generated.input_correlations;
+        assert_eq!(inputs.len(), 3);
+        assert!((inputs[0] - 1.0).abs() < tol, "r(a,a) {}", inputs[0]);
+        assert!((inputs[1] - 1.0).abs() < tol, "r(a,b) {}", inputs[1]);
+        assert!((inputs[2] - 1.0).abs() < tol, "r(b,b) {}", inputs[2]);
+    }
 }
