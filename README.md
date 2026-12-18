@@ -2202,6 +2202,7 @@ NEAT-AI-Lamarck/
     ├── parity.rs            # Phase-0 scorer parity gate
     ├── baseline.rs          # remembered full-corpus baseline (issue #113)
     ├── observations.rs      # observations.statistics cache
+    ├── observation_correlations.rs # pairwise-finite Pearson sums for the cache (issue #343)
     ├── focus.rs             # focus-neuron selection policies
     ├── backprop.rs
     ├── learning.rs
