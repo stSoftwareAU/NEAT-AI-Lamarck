@@ -6,8 +6,8 @@ each column's reservoir sample. They are now found by multi-rank partial
 selection. This records what changed, why the output is the same, and what it
 measured.
 
-**The output is bit-identical, so nothing on disk changes.** `ALGORITHM_VERSION`
-stays `1.1.0` and existing caches stay valid.
+**The quantile output is bit-identical, so the #341 change alters nothing on
+disk.** `ALGORITHM_VERSION` stays `1.1.0` and existing caches stay valid.
 
 ## What changed
 
@@ -42,12 +42,14 @@ code with the verbatim pre-change code in
   `ScalarStats` field match.
 - **Cached statistics.** The cache text matches byte for byte, with fixed
   metadata.
-- **Errors.** A JSON reload error is compared with the parse error of the
-  legacy-built document (line, column, class and text). A post-finalisation I/O
-  write error is compared with the OS error for the same call. A
-  malformed-corpus training error is pinned as literal text. The test also
-  passes unchanged against the pre-change `observations.rs` (commit 8acebaa),
-  so these errors are the same before and after the change.
+- **Errors.** A truncated cache's JSON reload error is compared with serde's
+  parse error for the same text (line, column, class and text), and the cache
+  is then regenerated. A post-finalisation I/O write error is compared with the
+  OS error for the same call. A malformed-corpus training error is pinned as
+  literal text. Since #343 the test also asserts that a cache built from
+  non-finite records reloads and is reused; the pre-change `observations.rs`
+  (commit 8acebaa) fails that one assertion, because there the cache held NaN
+  correlations written as null.
 - **Sample sizes.** 0–32, 99–101, 1,000, 9,999, 10,000, 10,001 and 50,000.
 - **Record streams.** 9,999, 10,000, 10,001 and 25,000 records.
 - **Shapes**, each at the sizes above: uniform, constant, all +0.0, all −0.0,
@@ -55,9 +57,11 @@ code with the verbatim pre-change code in
   runs. Non-finite records and an empty sample are covered too.
 
 Non-finite records are covered by the cached-statistics comparison.
-`regenerating_gives_identical_statistics` replaces them with zero, because a
-non-finite record makes the correlations NaN, and the cache cannot be reloaded
-after that (pre-existing, tracked in #343).
+`regenerating_gives_identical_statistics` now uses the raw columns, non-finite
+records included. It used to replace them with zero, because a non-finite record
+made the correlations NaN and the cache could not be reloaded. Since #343 each
+correlation uses only the finite records of its pair, so the cache reloads and
+the test needs no substitute.
 
 The code path is single-threaded, so the worker count and backend are fixed by
 construction.

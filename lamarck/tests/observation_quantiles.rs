@@ -409,19 +409,7 @@ fn cached_statistics_match_the_pre_change_scan_field_for_field() {
 #[test]
 fn regenerating_gives_identical_statistics() {
     let config = TrainingDataConfig::new(4, 2);
-    // Non-finite values make the input/target correlations NaN. `serde_json`
-    // writes NaN as `null`, which cannot be parsed back, so the cache round-trip
-    // below would fail. That is pre-existing and outside Issue #341, so this
-    // test uses the same columns with the non-finite values replaced by zero. Tracked in #343.
-    let columns: Vec<Vec<f32>> = corpus_columns(10_001)
-        .into_iter()
-        .map(|column| {
-            column
-                .into_iter()
-                .map(|v| if v.is_finite() { v } else { 0.0 })
-                .collect()
-        })
-        .collect();
+    let columns = corpus_columns(10_001);
     let dir = tempdir().unwrap();
     write_corpus(dir.path(), &columns);
 
@@ -449,27 +437,61 @@ fn regenerating_gives_identical_statistics() {
     assert_eq!(reused.created_at_unix, second.created_at_unix);
 }
 
-/// The error half of the differential (Issue #341). The JSON reload case is
-/// compared with parsing the legacy-built document, the I/O case with the OS's
-/// own error for the same call, and the malformed-corpus case is pinned as
-/// literal text. `sample_quantiles` and `finish` are infallible, so these pin
-/// error behaviour the change must not alter.
+/// The error half of the differential (Issue #341). A cache built from
+/// non-finite records reloads (#343); a truncated cache gives the JSON error
+/// serde gives for the same text and is regenerated; the I/O case compares
+/// with the OS's own error for the same call; and the malformed-corpus case is
+/// pinned as literal text. `sample_quantiles` and `finish` are
+/// infallible, so these pin error behaviour the change must not alter.
 #[test]
 fn error_results_match_the_pre_change_implementation() {
     let config = TrainingDataConfig::new(4, 2);
 
-    // 1. Reload failure after non-finite records (pre-existing, tracked in #343).
+    // 1. Reload after non-finite records. Before #343 the cache held NaN
+    //    correlations, written as null, and failed to parse back; it now
+    //    reloads and is reused rather than regenerated.
     let columns = corpus_columns(10_001);
     let dir = tempdir().unwrap();
     write_corpus(dir.path(), &columns);
     let generated = generate_statistics(dir.path(), &config, StatsMode::Full, None, false).unwrap();
-    let mut expected: ObservationsStatistics = generated.clone();
-    expected.inputs = columns[..4].iter().map(|c| legacy_stats(c)).collect();
-    expected.outputs = columns[4..].iter().map(|c| legacy_stats(c)).collect();
-    let legacy_text = serde_json::to_string_pretty(&expected).unwrap();
-    let legacy_err = serde_json::from_str::<ObservationsStatistics>(&legacy_text)
-        .expect_err("the legacy-built document must not parse back (NaN written as null)");
-    match load_statistics(&statistics_path(dir.path(), StatsMode::Full)) {
+    let loaded = load_statistics(&statistics_path(dir.path(), StatsMode::Full))
+        .expect("a cache built from non-finite records reloads (#343)");
+    let reused = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false)
+        .expect("the cache is reused");
+    assert!(
+        reused == loaded,
+        "warm reuse must equal the loaded cache file"
+    );
+    assert_eq!(
+        reused.created_at_unix, generated.created_at_unix,
+        "the cache is reused, not regenerated"
+    );
+    for (index, column) in columns[..4].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("reused input {index}"),
+            &reused.inputs[index],
+            &legacy_stats(column),
+        );
+    }
+    for (index, column) in columns[4..].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("reused output {index}"),
+            &reused.outputs[index],
+            &legacy_stats(column),
+        );
+    }
+
+    // 1b. A corrupt cache: the file is truncated mid-document. The reload error
+    //     matches serde's parse of the same text, and the cache is regenerated.
+    let cache = statistics_path(dir.path(), StatsMode::Full);
+    let on_disk = fs::read_to_string(&cache).unwrap();
+    let corrupt = &on_disk[..on_disk.len() / 2];
+    fs::write(&cache, corrupt).unwrap();
+    // `legacy_err` is serde's own error for the same text, the reference the
+    // reload error must match.
+    let legacy_err = serde_json::from_str::<ObservationsStatistics>(corrupt)
+        .expect_err("a truncated cache must not parse");
+    match load_statistics(&cache) {
         Err(ObservationsError::Json(e)) => {
             assert_eq!(e.line(), legacy_err.line(), "reload error line");
             assert_eq!(e.column(), legacy_err.column(), "reload error column");
@@ -484,6 +506,11 @@ fn error_results_match_the_pre_change_implementation() {
     }
     let regenerated = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false)
         .expect("a corrupt cache is regenerated");
+    let reparsed = load_statistics(&cache).expect("the regenerated cache parses");
+    assert!(
+        regenerated == reparsed,
+        "the regenerated cache equals the file it wrote"
+    );
     for (index, column) in columns[..4].iter().enumerate() {
         assert_stats_bits_eq(
             &format!("regenerated input {index}"),

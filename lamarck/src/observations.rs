@@ -4,6 +4,7 @@
 //! - Quick: `observations-quick.statistics` (sampled prefix for tests / smoke runs)
 
 use crate::log::{self, Spinner};
+use crate::observation_correlations::CorrelationSums;
 use neat_core::{TrainingDataConfig, TrainingDataIterator, find_bin_files};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -121,6 +122,10 @@ impl ObservationsStatistics {
     /// more thing to keep consistent. Returns `None` when the input×input
     /// matrix was not computed (`--compute-correlations` off) or an index is
     /// out of range. Symmetric in `i` and `j`; the diagonal is the variance.
+    /// When a column pair has non-finite records, the correlation counts only
+    /// the records where both are finite while each `std_dev` counts that
+    /// column's own finite values, so the derived covariance is an
+    /// approximation for that pair.
     pub fn input_covariance(&self, i: usize, j: usize) -> Option<f64> {
         let (lo, hi) = if i <= j { (i, j) } else { (j, i) };
         let flat = upper_triangular_index(lo, hi, self.input_count)?;
@@ -617,16 +622,7 @@ pub fn generate_statistics(
 
     let n_in = config.num_inputs;
     let n_out = config.num_outputs;
-    let mut in_sum = vec![0.0f64; n_in];
-    let mut out_sum = vec![0.0f64; n_out];
-    let mut in_sq = vec![0.0f64; n_in];
-    let mut out_sq = vec![0.0f64; n_out];
-    let mut in_cross = if compute_correlations {
-        vec![0.0f64; n_in * n_in]
-    } else {
-        Vec::new()
-    };
-    let mut in_out_cross = vec![0.0f64; n_in * n_out];
+    let mut correlations = CorrelationSums::new(n_in, n_out, compute_correlations);
     let mut record_count = 0u64;
     let mut bytes_seen = 0u64;
 
@@ -651,27 +647,11 @@ pub fn generate_statistics(
         bytes_seen += record_bytes;
         for (i, &v) in record.inputs.iter().enumerate() {
             input_acc[i].push(v);
-            let vf = f64::from(v);
-            in_sum[i] += vf;
-            in_sq[i] += vf * vf;
         }
         for (j, &v) in record.outputs.iter().enumerate() {
             output_acc[j].push(v);
-            let vf = f64::from(v);
-            out_sum[j] += vf;
-            out_sq[j] += vf * vf;
         }
-        for i in 0..n_in {
-            let vi = f64::from(record.inputs[i]);
-            if compute_correlations {
-                for j in i..n_in {
-                    in_cross[i * n_in + j] += vi * f64::from(record.inputs[j]);
-                }
-            }
-            for j in 0..n_out {
-                in_out_cross[i * n_out + j] += vi * f64::from(record.outputs[j]);
-            }
-        }
+        correlations.push(&record.inputs, &record.outputs);
 
         if let Some(glyph) = spinner.tick() {
             let elapsed = scan_started.elapsed().as_secs_f64().max(1e-6);
@@ -705,48 +685,7 @@ pub fn generate_statistics(
     ));
     log::detail("finalising statistics and writing JSON...");
 
-    let n = record_count as f64;
-    let pearson = |sum_a: f64, sum_b: f64, sum_ab: f64, sq_a: f64, sq_b: f64| -> f64 {
-        if n <= 1.0 {
-            return 0.0;
-        }
-        let cov = sum_ab - (sum_a * sum_b) / n;
-        let va = sq_a - (sum_a * sum_a) / n;
-        let vb = sq_b - (sum_b * sum_b) / n;
-        let denom = (va * vb).sqrt();
-        if denom <= f64::EPSILON {
-            0.0
-        } else {
-            (cov / denom).clamp(-1.0, 1.0)
-        }
-    };
-
-    let mut input_correlations = Vec::new();
-    if compute_correlations {
-        for i in 0..n_in {
-            for j in i..n_in {
-                input_correlations.push(pearson(
-                    in_sum[i],
-                    in_sum[j],
-                    in_cross[i * n_in + j],
-                    in_sq[i],
-                    in_sq[j],
-                ));
-            }
-        }
-    }
-    let mut input_target_correlations = Vec::with_capacity(n_in * n_out);
-    for i in 0..n_in {
-        for j in 0..n_out {
-            input_target_correlations.push(pearson(
-                in_sum[i],
-                out_sum[j],
-                in_out_cross[i * n_out + j],
-                in_sq[i],
-                out_sq[j],
-            ));
-        }
-    }
+    let (input_correlations, input_target_correlations) = correlations.finish();
 
     let created_at_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1055,5 +994,120 @@ mod tests {
             matches!(&err, ObservationsError::Stale(reason) if reason.contains("algorithm_version")),
             "expected a stale algorithm_version error, got {err}"
         );
+    }
+
+    /// Records `(a, b, t, t2)` with NaN / ±Inf scattered across columns. Each
+    /// correlation uses only the records where both of its columns are finite.
+    #[test]
+    fn non_finite_records_give_a_reloadable_cache_with_pairwise_correlations() {
+        let dir = tempdir().unwrap();
+        let nan = f32::NAN;
+        let inf = f32::INFINITY;
+        write_bin(
+            dir.path(),
+            "0.bin",
+            &[
+                1.0, 2.0, 1.0, nan, //
+                2.0, 4.0, 2.0, nan, //
+                3.0, 6.0, 3.0, inf, //
+                nan, 1.0, 5.0, -inf, //
+                4.0, inf, 4.0, nan,
+            ],
+        );
+        let config = TrainingDataConfig::new(2, 2);
+        let generated =
+            generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+
+        let tol = 1e-12;
+        // input_target_correlations is row-major: input i, target j at i * n_out + j.
+        let targets = &generated.input_target_correlations;
+        assert_eq!(targets.len(), 4);
+        // r(a,t) over records 0, 1, 2, 4.
+        assert!((targets[0] - 1.0).abs() < tol, "r(a,t) {}", targets[0]);
+        // t2 is never finite, so r(a,t2) and r(b,t2) are zero.
+        assert!(targets[1].abs() < tol, "r(a,t2) {}", targets[1]);
+        // r(b,t) over records 0..=3.
+        assert!(
+            (targets[2] + 0.24206536647461385).abs() < tol,
+            "r(b,t) {}",
+            targets[2]
+        );
+        assert!(targets[3].abs() < tol, "r(b,t2) {}", targets[3]);
+
+        // input_correlations is the upper triangle with diagonal: [aa, ab, bb].
+        // ab uses records 0, 1, 2 (record 3 has NaN in a, record 4 has Inf in b).
+        let inputs = &generated.input_correlations;
+        assert_eq!(inputs.len(), 3);
+        assert!((inputs[0] - 1.0).abs() < tol, "r(a,a) {}", inputs[0]);
+        assert!((inputs[1] - 1.0).abs() < tol, "r(a,b) {}", inputs[1]);
+        assert!((inputs[2] - 1.0).abs() < tol, "r(b,b) {}", inputs[2]);
+
+        assert!(
+            generated
+                .input_correlations
+                .iter()
+                .chain(&generated.input_target_correlations)
+                .all(|r| r.is_finite()),
+            "every stored correlation must be finite"
+        );
+
+        let path = statistics_path(dir.path(), StatsMode::Full);
+        let loaded = load_statistics(&path).expect("non-finite cache must reload");
+        assert_eq!(loaded, generated);
+
+        // A reload must reuse the cache, not regenerate it: plant a sentinel
+        // creation time and check that it comes back unchanged.
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        value["createdAtUnix"] = serde_json::Value::from(7u64);
+        fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        let reused = ensure_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+        assert_eq!(reused.created_at_unix, 7);
+    }
+
+    /// Three fully finite records (0, 1, 2) and two partly non-finite records
+    /// (3, 4). The fully finite records are summed in the column sums and then
+    /// merged with the per-pair sums from the partly non-finite records. If the
+    /// fully finite records were dropped, each pair would see one record and
+    /// give 0. Using only complete records would give r(b,t) = 1.0.
+    #[test]
+    fn pairwise_correlations_merge_finite_and_non_finite_records() {
+        let dir = tempdir().unwrap();
+        let nan = f32::NAN;
+        let inf = f32::INFINITY;
+        write_bin(
+            dir.path(),
+            "0.bin",
+            &[
+                1.0, 2.0, 1.0, //
+                2.0, 4.0, 2.0, //
+                3.0, 6.0, 3.0, //
+                nan, 1.0, 5.0, //
+                4.0, inf, 4.0,
+            ],
+        );
+        let config = TrainingDataConfig::new(2, 1);
+        let generated =
+            generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+
+        let tol = 1e-12;
+        // input_target_correlations is [r(a,t), r(b,t)].
+        let targets = &generated.input_target_correlations;
+        assert_eq!(targets.len(), 2);
+        // r(a,t) over records 0, 1, 2, 4.
+        assert!((targets[0] - 1.0).abs() < tol, "r(a,t) {}", targets[0]);
+        // r(b,t) over records 0..=3.
+        assert!(
+            (targets[1] + 0.24206536647461385).abs() < tol,
+            "r(b,t) {}",
+            targets[1]
+        );
+
+        // input_correlations is [aa, ab, bb]. ab uses records 0, 1, 2.
+        let inputs = &generated.input_correlations;
+        assert_eq!(inputs.len(), 3);
+        assert!((inputs[0] - 1.0).abs() < tol, "r(a,a) {}", inputs[0]);
+        assert!((inputs[1] - 1.0).abs() < tol, "r(a,b) {}", inputs[1]);
+        assert!((inputs[2] - 1.0).abs() < tol, "r(b,b) {}", inputs[2]);
     }
 }
