@@ -42,12 +42,14 @@ code with the verbatim pre-change code in
   `ScalarStats` field match.
 - **Cached statistics.** The cache text matches byte for byte, with fixed
   metadata.
-- **Errors.** A JSON reload error is compared with the parse error of the
-  legacy-built document (line, column, class and text). A post-finalisation I/O
-  write error is compared with the OS error for the same call. A
-  malformed-corpus training error is pinned as literal text. The test also
-  passes unchanged against the pre-change `observations.rs` (commit 8acebaa),
-  so these errors are the same before and after the change.
+- **Errors.** A truncated cache's JSON reload error is compared with serde's
+  parse error for the same text (line, column, class and text), and the cache
+  is then regenerated. A post-finalisation I/O write error is compared with the
+  OS error for the same call. A malformed-corpus training error is pinned as
+  literal text. Since #343 the test also asserts that a cache built from
+  non-finite records reloads and is reused; the pre-change `observations.rs`
+  (commit 8acebaa) fails that one assertion, because there the cache held NaN
+  correlations written as null.
 - **Sample sizes.** 0–32, 99–101, 1,000, 9,999, 10,000, 10,001 and 50,000.
 - **Record streams.** 9,999, 10,000, 10,001 and 25,000 records.
 - **Shapes**, each at the sizes above: uniform, constant, all +0.0, all −0.0,

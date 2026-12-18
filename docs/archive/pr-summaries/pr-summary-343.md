@@ -102,10 +102,13 @@ The repository has no `CODING-STANDARDS.md`, so the reviewer used `CONTRIBUTING.
   - Change: it now uses `corpus_columns(10_001)` raw instead of zero-substituted values.
   - No assertion was removed or changed. The per-column bit comparisons (#341) and the reuse check stay.
   - Red on unfixed base: `Json(Error("invalid type: null, expected f64", line: 161, column: 8))`.
+- **Modified** `lamarck/tests/observation_quantiles.rs::error_results_match_the_pre_change_implementation` (added on Develop by #348 after this PR started).
+  - Change: case 1 pinned the #343 bug (a cache built from non-finite records failed to reload). It now asserts that this cache reloads and is reused (same `createdAtUnix`).
+  - The corrupt-cache path keeps its coverage with a fixture that does not depend on the bug: the cache is truncated, the `ObservationsError::Json` line, column, class, text and Display are compared with serde's parse of the same text, and `ensure_statistics` regenerates it with stats bit-identical to the legacy scan.
 - **Unchanged** `cached_statistics_match_the_pre_change_scan_field_for_field`: it still passes, and the ScalarStats stay bit-identical to the legacy scan.
 - **Results on the final head:**
   - `cargo test --lib observations`: 13 passed.
-  - `cargo test --test observation_quantiles`: 5 passed.
+  - `cargo test --test observation_quantiles`: 6 passed.
   - `./quality.sh < /dev/null`: exit 0, "All quality checks passed!".
 
 **Not done / remaining risk:**

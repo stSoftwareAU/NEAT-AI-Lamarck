@@ -437,10 +437,11 @@ fn regenerating_gives_identical_statistics() {
     assert_eq!(reused.created_at_unix, second.created_at_unix);
 }
 
-/// The error half of the differential (Issue #341). The reload case checks the
-/// cache now reloads (the JSON error it pinned was fixed by #343), the I/O case
-/// compares with the OS's own error for the same call, and the malformed-corpus
-/// case is pinned as literal text. `sample_quantiles` and `finish` are
+/// The error half of the differential (Issue #341). A cache built from
+/// non-finite records reloads (#343); a truncated cache gives the JSON error
+/// serde gives for the same text and is regenerated; the I/O case compares
+/// with the OS's own error for the same call; and the malformed-corpus case is
+/// pinned as literal text. `sample_quantiles` and `finish` are
 /// infallible, so these pin error behaviour the change must not alter.
 #[test]
 fn error_results_match_the_pre_change_implementation() {
@@ -476,6 +477,49 @@ fn error_results_match_the_pre_change_implementation() {
         assert_stats_bits_eq(
             &format!("reused output {index}"),
             &reused.outputs[index],
+            &legacy_stats(column),
+        );
+    }
+
+    // 1b. A corrupt cache: the file is truncated mid-document. The reload error
+    //     matches serde's parse of the same text, and the cache is regenerated.
+    let cache = statistics_path(dir.path(), StatsMode::Full);
+    let on_disk = fs::read_to_string(&cache).unwrap();
+    let corrupt = &on_disk[..on_disk.len() / 2];
+    fs::write(&cache, corrupt).unwrap();
+    let parse_err = serde_json::from_str::<ObservationsStatistics>(corrupt)
+        .expect_err("a truncated cache must not parse");
+    match load_statistics(&cache) {
+        Err(ObservationsError::Json(e)) => {
+            assert_eq!(e.line(), parse_err.line(), "reload error line");
+            assert_eq!(e.column(), parse_err.column(), "reload error column");
+            assert_eq!(e.classify(), parse_err.classify(), "reload error class");
+            assert_eq!(e.to_string(), parse_err.to_string(), "reload error text");
+            assert_eq!(
+                ObservationsError::Json(e).to_string(),
+                format!("observations JSON error: {parse_err}")
+            );
+        }
+        other => panic!("expected a JSON reload error, got {other:?}"),
+    }
+    let regenerated = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false)
+        .expect("a corrupt cache is regenerated");
+    let reparsed = load_statistics(&cache).expect("the regenerated cache parses");
+    assert!(
+        regenerated == reparsed,
+        "the regenerated cache equals the file it wrote"
+    );
+    for (index, column) in columns[..4].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("regenerated input {index}"),
+            &regenerated.inputs[index],
+            &legacy_stats(column),
+        );
+    }
+    for (index, column) in columns[4..].iter().enumerate() {
+        assert_stats_bits_eq(
+            &format!("regenerated output {index}"),
+            &regenerated.outputs[index],
             &legacy_stats(column),
         );
     }
