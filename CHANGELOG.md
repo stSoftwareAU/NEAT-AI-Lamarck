@@ -360,6 +360,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and only wins at 1,000 or more arms. See
   [`docs/ranking-selection.md`](docs/ranking-selection.md) and
   [issue #342](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/342).
+- **Observation quantiles use partial selection (Issue #341).** The seven
+  quantiles in `observations.statistics` are now found by multi-rank partial
+  selection over the reservoir sample, not a full stable sort. The output is
+  bit-identical, so `ALGORITHM_VERSION` stays `1.1.0` and existing caches stay
+  valid. At the 5,000–10,000-sample cap the quantile step is 1.45–2.6× faster,
+  and uncached generation at 1,000 inputs is about a third faster; it is slower
+  only for 100-sample columns. Measurements are in
+  [`docs/observation-quantiles.md`](docs/observation-quantiles.md). The
+  differential test `lamarck/tests/observation_quantiles.rs` checks the new code
+  against the pre-change code bit for bit, and the
+  `observation_quantiles_bench` and `observation_statistics_bench` examples
+  measure it.
 - **neat-core pin moves to v0.44.1, which removes the `MEAN` squash.** The
   family-sync job moved the pin from v0.40.1 and its `cargo test` run failed
   on four tests. The `MEAN` backprop test is deleted, because core no longer

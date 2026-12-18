@@ -455,6 +455,12 @@ non-finite counts; mean absolute value; RMS; population skewness and *excess*
 kurtosis; and approximate 1/5/25/50/75/95/99% quantiles from a capped reservoir
 sample.
 
+The quantiles are found by multi-rank partial selection over the (up to
+10,000-value) reservoir rather than a full sort
+([#341](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/341)). The output
+is bit-identical to the sort, so `algorithmVersion` is unchanged and existing
+caches stay valid; see [`docs/observation-quantiles.md`](docs/observation-quantiles.md).
+
 Skewness (`m3 / m2^1.5`) and excess kurtosis (`m4 / m2² − 3`, so `0` for a
 Gaussian column) come free from the same streaming pass — the Welford
 accumulator carries the third and fourth central moments. Both report `0` for a
