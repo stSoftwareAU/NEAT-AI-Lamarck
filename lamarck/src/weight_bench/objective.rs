@@ -324,10 +324,19 @@ pub fn scan_sensitivities(
 
 /// The `d` largest sensitivities in `changes`, ascending; ties go to the lower
 /// index. `d` above `changes.len()` simply takes them all.
+///
+/// Uses partial selection, not a full sort (issue #342). The order is strict
+/// because indices are unique, so the `d` best form the same set either way.
 pub fn pick_influential(changes: &[f64], d: usize) -> Vec<usize> {
+    let d = d.min(changes.len());
+    if d == 0 {
+        return Vec::new();
+    }
     let mut scored: Vec<(usize, f64)> = changes.iter().copied().enumerate().collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut picked: Vec<usize> = scored.iter().take(d).map(|s| s.0).collect();
+    if d < scored.len() {
+        scored.select_nth_unstable_by(d - 1, |a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    }
+    let mut picked: Vec<usize> = scored[..d].iter().map(|s| s.0).collect();
     picked.sort_unstable();
     picked
 }

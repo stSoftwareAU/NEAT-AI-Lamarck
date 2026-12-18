@@ -345,6 +345,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`pick_influential` selects by partial selection (Issue #342).** The
+  sensitivity ranking now takes the top `d` synapses with
+  `select_nth_unstable_by` on the same strict order (value descending, index
+  ascending) and sorts only the chosen indices, instead of fully sorting every
+  synapse. The output is identical to the old full sort, including tie order
+  and signed zeros. Per call it is 1.9–28.7× faster from n = 100 to 100,000,
+  with one allocation fewer from n = 1,000; the enclosing sensitivity scan is
+  effectively unchanged, as ranking is at most 0.0344% of scan plus rank time.
+  Two candidates were measured and rejected, and their production code is
+  unchanged: partial selection for the CMA-ES top-mu ranking is 0.74× to 1.17×
+  at realistic lambda and only wins at lambda of 1,000 or more, and for the
+  strategy coldest remainder it is 1.00× to 1.01× at the production nine arms
+  and only wins at 1,000 or more arms. See
+  [`docs/ranking-selection.md`](docs/ranking-selection.md) and
+  [issue #342](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/342).
 - **Observation quantiles use partial selection (Issue #341).** The seven
   quantiles in `observations.statistics` are now found by multi-rank partial
   selection over the reservoir sample, not a full stable sort. The output is
