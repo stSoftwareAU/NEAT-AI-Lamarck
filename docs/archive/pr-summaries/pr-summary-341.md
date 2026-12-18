@@ -1,6 +1,8 @@
 ## Summary
 
-`OnlineMoment::finish` (`lamarck/src/observations.rs`) used to fully sort each column's reservoir sample (up to 10,000 values) to read seven quantiles. It now calls the new `sample_quantiles`, which works on a scratch copy. That function uses multi-rank partial selection: `select_nth_unstable_by` places the middle rank, then recurses into each side with only that side's ranks. A signed-zero fix-up then reproduces the old stable-sort order. The output is bit-identical to the old sort, so `ALGORITHM_VERSION` stays `1.1.0` and existing caches stay valid. Reservoir replacement, rank rounding, empty defaults and every moment calculation are unchanged. Part of [#341](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/341). The optimisation is delivered, but the exact before/after comparison of error results that the issue asks for is still outstanding, so the issue stays open.
+`OnlineMoment::finish` (`lamarck/src/observations.rs`) used to fully sort each column's reservoir sample (up to 10,000 values) to read seven quantiles. It now calls the new `sample_quantiles`, which works on a scratch copy. That function uses multi-rank partial selection: `select_nth_unstable_by` places the middle rank, then recurses into each side with only that side's ranks. A signed-zero fix-up then reproduces the old stable-sort order. The output is bit-identical to the old sort, so `ALGORITHM_VERSION` stays `1.1.0` and existing caches stay valid. Reservoir replacement, rank rounding, empty defaults and every moment calculation are unchanged. The optimisation is delivered, but the exact before/after comparison of error results that the issue asks for is still outstanding, so the issue stays open.
+
+Part of #341
 
 ## Spec
 
