@@ -15,7 +15,7 @@ code is unchanged.
   (3 → 2), and its peak live bytes are 0.50–0.75 of the legacy figure (about
   half at small d). Output is identical to the pre-change full sort.
 - **The enclosing sensitivity scan is unchanged in practice.** Ranking is at
-  most 0.0324% of scan plus rank time at dimension 40 (0.0028% for the wide
+  most 0.0344% of scan plus rank time at dimension 40 (0.0032% for the wide
   64×200×16 creature), so the scan timing does not move measurably.
 - **CMA-ES top-mu candidate rejected.** At realistic lambda 12, 15 and 17 it is
   0.74×, 0.83× and 1.17× the legacy stable sort, and it adds three allocations
@@ -23,7 +23,7 @@ code is unchanged.
   1,000 or more (1.66×–3.95×). The weight-optimiser benchmark (`weight_bench`,
   whose dimensions are 20–100) never reaches those sizes, because
   lambda = 4 + ⌊3 ln n⌋ stays at 17 or below for n ≤ 100. Ranking is at most
-  0.04% of a full `cma_es` run (0.0244% and 0.0400% measured).
+  0.04% of a full `cma_es` run (0.0154% and 0.0113% measured).
 - **Strategy coldest-remainder candidate rejected.** At the production 9 arms it
   is 1.00× and 1.01× (the small-budget case), with equal allocations. It wins
   only at stress arm counts of 1,000 or more (5.41× at 1,000 arms, 11.74× at
@@ -65,7 +65,12 @@ cargo run --release --example ranking_selection_bench -- 15
 cargo test --test ranking_selection
 ```
 
-The bench takes the number of repeats as its argument. The wide-creature scan
+The enclosing-workload rows (the scan tables and the CMA-ES run table, with
+their standard deviations) come from a later re-run of the same command that
+added the scan and run variability to the output. The host was slower on that
+re-run, so those rows are not directly comparable with the per-call tables
+from the earlier run. Each share uses the legacy ranking median from its own
+run. The bench takes the number of repeats as its argument. The wide-creature scan
 ran 3 repeats and the CMA-ES runs 5, as printed in the output.
 
 ## Environment
@@ -122,13 +127,13 @@ Per-call ranking cost, then the share of scan plus rank time spent ranking
 
 | Case | Synapses | d | Legacy median ms (sd) | New median ms (sd) | Speed-up | Allocations | Peak live bytes |
 |------|----------|---|-----------------------|--------------------|----------|-------------|-----------------|
-| dimension40 | 144 | 40 | 0.00111 (0.00001) | 0.00043 (0.00000) | 2.56× | 2 → 2 | 2624 → 2624 |
-| wide-64x200x16 | 3400 | 100 | 0.04250 (0.00127) | 0.00586 (0.00005) | 7.25× | 3 → 2 | 108800 → 55200 |
+| dimension40 | 144 | 40 | 0.00157 (0.00000) | 0.00052 (0.00000) | 3.00× | 2 → 2 | 2624 → 2624 |
+| wide-64x200x16 | 3400 | 100 | 0.05432 (0.00003) | 0.00692 (0.00000) | 7.85× | 3 → 2 | 108800 → 55200 |
 
-| Scan | Synapses | Evaluations | Repeats | Scan ms | Legacy rank share | New rank share |
-|------|----------|-------------|---------|---------|-------------------|----------------|
-| dimension40 | 144 | 145 | 15 | 3.4135 | 0.0324% | 0.0127% |
-| wide-64x200x16 | 3400 | 3401 | 3 | 1497.5196 | 0.0028% | 0.0004% |
+| Scan | Synapses | Evaluations | Repeats | Scan median ms (sd) | Legacy rank share | New rank share |
+|------|----------|-------------|---------|---------------------|-------------------|----------------|
+| dimension40 | 144 | 145 | 15 | 4.5591 (0.0150) | 0.0344% | 0.0115% |
+| wide-64x200x16 | 3400 | 3401 | 3 | 1689.3470 (4.0074) | 0.0032% | 0.0004% |
 
 ### CMA-ES top-mu (candidate, rejected)
 
@@ -143,10 +148,10 @@ Per-call ranking cost, then the share of scan plus rank time spent ranking
 
 CMA-ES runs (rank share is the legacy rank cost as a fraction of the run):
 
-| Dim | Budget | λ | Generations | Repeats | Run ms | Legacy rank ms per call | Legacy rank share |
-|-----|--------|---|-------------|---------|--------|-------------------------|-------------------|
-| 20 | 600 | 12 | 49 | 5 | 18.6579 | 0.00009 | 0.0244% |
-| 40 | 1200 | 15 | 79 | 5 | 63.3972 | 0.00032 | 0.0400% |
+| Dim | Budget | λ | Generations | Repeats | Run median ms (sd) | Legacy rank ms per call | Legacy rank share |
+|-----|--------|---|-------------|---------|--------------------|-------------------------|-------------------|
+| 20 | 600 | 12 | 49 | 5 | 23.2427 (0.0255) | 0.00007 | 0.0154% |
+| 40 | 1200 | 15 | 79 | 5 | 80.2942 (1.3212) | 0.00012 | 0.0113% |
 
 ### Strategy coldest remainder (candidate, rejected)
 

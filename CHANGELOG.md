@@ -352,7 +352,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   synapse. The output is identical to the old full sort, including tie order
   and signed zeros. Per call it is 1.9–28.7× faster from n = 100 to 100,000,
   with one allocation fewer from n = 1,000; the enclosing sensitivity scan is
-  effectively unchanged, as ranking is at most 0.0324% of scan plus rank time.
+  effectively unchanged, as ranking is at most 0.0344% of scan plus rank time.
   Two candidates were measured and rejected, and their production code is
   unchanged: partial selection for the CMA-ES top-mu ranking is 0.74× to 1.17×
   at realistic lambda and only wins at lambda of 1,000 or more, and for the

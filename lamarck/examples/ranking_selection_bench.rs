@@ -289,9 +289,10 @@ fn scan_report(label: &str, creature: &CreatureExport, records: &[f32], d: usize
     let share = |rank: f64| rank / (scan.median + rank) * 100.0;
     println!(
         "scan case={label} synapses={} evaluations={evaluations} repeats={repeats} \
-         scan_ms={:.4} legacy_rank_share={:.4}% new_rank_share={:.4}%",
+         scan_ms={:.4} scan_stddev_ms={:.4} legacy_rank_share={:.4}% new_rank_share={:.4}%",
         changes.len(),
         scan.median,
+        scan.stddev,
         share(legacy.median),
         share(head.median),
     );
@@ -415,9 +416,10 @@ fn cma_section(repeats: usize) {
         });
         println!(
             "cma run dim={dim} budget={budget} lambda={lambda} generations={generations} \
-             repeats={run_repeats} run_ms={:.4} legacy_rank_ms_per_call={legacy_ms:.5} \
-             legacy_rank_share={:.4}%",
+             repeats={run_repeats} run_ms={:.4} run_stddev_ms={:.4} \
+             legacy_rank_ms_per_call={legacy_ms:.5} legacy_rank_share={:.4}%",
             cma.median,
+            cma.stddev,
             legacy_ms * generations as f64 / cma.median * 100.0,
         );
     }
