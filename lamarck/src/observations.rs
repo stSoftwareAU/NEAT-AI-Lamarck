@@ -218,7 +218,7 @@ pub const QUANTILE_PROBABILITIES: [f64; 7] = [0.01, 0.05, 0.25, 0.50, 0.75, 0.95
 /// rather than `n log n`. `samples` is never reordered, so repeated calls give
 /// identical bits.
 ///
-/// `samples` must be finite: [`OnlineMoment::push`] drops non-finite values
+/// `samples` must be finite: `OnlineMoment::push` drops non-finite values
 /// before they reach the reservoir. As with the pre-#341 sort, the comparator is
 /// only a total order for finite input, so a NaN gives unspecified ranks. The
 /// output, including the sign of a zero quantile, equals a stable ascending

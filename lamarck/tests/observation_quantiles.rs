@@ -423,6 +423,7 @@ fn regenerating_gives_identical_statistics() {
         .map(|column| {
             column
                 .into_iter()
+                // A non-finite record gives NaN correlations, which serde_json writes as `null` and the cache cannot reload (pre-existing, #343).
                 .map(|v| if v.is_finite() { v } else { 0.0 })
                 .collect()
         })
