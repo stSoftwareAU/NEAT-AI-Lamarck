@@ -472,11 +472,18 @@ rejected as stale and regenerated.
 Relationships: observation/target Pearson correlations are always collected. The
 expensive input×input correlation matrix is opt-in via `--compute-correlations`
 (default off, after [#22](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/22)
-removed fields nothing consumed).
+removed fields nothing consumed). Each correlation is pairwise-finite: it uses
+only the records where both of its columns are finite, the same rule the
+per-column moments follow, so one non-finite record can no longer make it NaN
+([#343](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/343)). A pair with
+fewer than two such records reports `0`.
 
-**Covariances are derived, never stored.** A covariance is exactly
-`r · σ_a · σ_b` from fields the cache already writes, so storing it would
-duplicate data with nothing extra to say — the same trap #22 cleared. Callers
+**Covariances are derived, never stored.** For an all-finite pair a covariance
+is exactly `r · σ_a · σ_b` from fields the cache already writes, so storing it
+would duplicate data with nothing extra to say — the same trap #22 cleared. For
+a pair with non-finite records it is an approximation: `r` counts only records
+where both values are finite, while each σ counts its own column's finite values
+([#343](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/343)). Callers
 that want one use `ObservationsStatistics::input_covariance` (input×input,
 `None` unless `--compute-correlations` ran) or `input_target_covariance`
 (input×target), which apply that identity to the stored correlation and standard

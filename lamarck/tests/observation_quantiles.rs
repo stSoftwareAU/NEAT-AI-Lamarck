@@ -409,19 +409,7 @@ fn cached_statistics_match_the_pre_change_scan_field_for_field() {
 #[test]
 fn regenerating_gives_identical_statistics() {
     let config = TrainingDataConfig::new(4, 2);
-    // Non-finite values make the input/target correlations NaN. `serde_json`
-    // writes NaN as `null`, which cannot be parsed back, so the cache round-trip
-    // below would fail. That is pre-existing and outside Issue #341, so this
-    // test uses the same columns with the non-finite values replaced by zero. Tracked in #343.
-    let columns: Vec<Vec<f32>> = corpus_columns(10_001)
-        .into_iter()
-        .map(|column| {
-            column
-                .into_iter()
-                .map(|v| if v.is_finite() { v } else { 0.0 })
-                .collect()
-        })
-        .collect();
+    let columns = corpus_columns(10_001);
     let dir = tempdir().unwrap();
     write_corpus(dir.path(), &columns);
 

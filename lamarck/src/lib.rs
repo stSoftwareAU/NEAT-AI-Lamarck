@@ -26,6 +26,7 @@ pub mod memo;
 pub mod mirror;
 pub mod neighbourhood;
 pub mod neutral_prune;
+mod observation_correlations;
 pub mod observations;
 pub mod parity;
 pub mod promote_gate;

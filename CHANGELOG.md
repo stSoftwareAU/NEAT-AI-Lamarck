@@ -544,6 +544,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Non-finite records no longer make `observations.statistics` unreadable (Issue #343).**
+  The input and target correlations summed NaN and ±Inf, so one non-finite
+  record wrote `null` into the cache and it could not be reloaded. Each
+  correlation now uses only the records where both columns are finite (pairwise,
+  as the per-column moments already do), and a pair with fewer than two reports
+  `0`. `algorithmVersion` stays `1.1.0`: all-finite output is bit-identical, and
+  any cache the old code could read back held no non-finite record. Tests:
+  `non_finite_records_give_a_reloadable_cache_with_pairwise_correlations`, and
+  `regenerating_gives_identical_statistics` now uses the raw non-finite columns.
 - **Combination merge keeps new synapses in validator order (Issue #320).**
   `merge_candidate_deltas` now inserts each new synapse at its canonical
   `(from, to, role)` position instead of appending it, so a combination of the
