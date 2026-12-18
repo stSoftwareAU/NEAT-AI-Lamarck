@@ -20,9 +20,10 @@ code is unchanged.
 - **CMA-ES top-mu candidate rejected.** At realistic lambda 12, 15 and 17 it is
   0.74×, 0.83× and 1.17× the legacy stable sort, and it adds three allocations
   per call where the legacy path has none. It wins only at stress lambda of
-  1,000 or more (1.66×–3.95×). The bench never runs those sizes, because
-  lambda = 4 + ⌊3 ln n⌋ and n ≤ 100 keep lambda at 17 or below. Ranking is at
-  most 0.04% of a full `cma_es` run (0.0244% and 0.0400% measured).
+  1,000 or more (1.66×–3.95×). The weight-optimiser benchmark (`weight_bench`,
+  whose dimensions are 20–100) never reaches those sizes, because
+  lambda = 4 + ⌊3 ln n⌋ stays at 17 or below for n ≤ 100. Ranking is at most
+  0.04% of a full `cma_es` run (0.0244% and 0.0400% measured).
 - **Strategy coldest-remainder candidate rejected.** At the production 9 arms it
   is 1.00× and 1.01× (the small-budget case), with equal allocations. It wins
   only at stress arm counts of 1,000 or more (5.41× at 1,000 arms, 11.74× at
@@ -76,7 +77,8 @@ ran 3 repeats and the CMA-ES runs 5, as printed in the output.
 
 ## Results
 
-Source: `/tmp/bench342.txt`, output of the reproduce command with 15 repeats.
+Source: output of `cargo run --release --example ranking_selection_bench -- 15`,
+run from `lamarck/`.
 Times are medians in milliseconds with the standard deviation in brackets.
 Allocation and peak-byte columns show legacy → new.
 
