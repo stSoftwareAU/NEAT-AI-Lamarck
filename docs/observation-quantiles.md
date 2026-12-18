@@ -42,6 +42,12 @@ code with the verbatim pre-change code in
   `ScalarStats` field match.
 - **Cached statistics.** The cache text matches byte for byte, with fixed
   metadata.
+- **Errors.** A JSON reload error is compared with the parse error of the
+  legacy-built document (line, column, class and text). A post-finalisation I/O
+  write error is compared with the OS error for the same call. A
+  malformed-corpus training error is pinned as literal text. The test also
+  passes unchanged against the pre-change `observations.rs` (commit 8acebaa),
+  so these errors are the same before and after the change.
 - **Sample sizes.** 0–32, 99–101, 1,000, 9,999, 10,000, 10,001 and 50,000.
 - **Record streams.** 9,999, 10,000, 10,001 and 25,000 records.
 - **Shapes**, each at the sizes above: uniform, constant, all +0.0, all −0.0,
@@ -56,11 +62,12 @@ after that (pre-existing, tracked in #343).
 The code path is single-threaded, so the worker count and backend are fixed by
 construction.
 
-The five tests are `sample_quantiles_match_the_stable_sort_bit_for_bit`,
+The six tests are `sample_quantiles_match_the_stable_sort_bit_for_bit`,
 `zero_quantiles_keep_the_stable_order_sign`,
 `coincident_ranks_and_empty_input`,
-`cached_statistics_match_the_pre_change_scan_field_for_field` and
-`regenerating_gives_identical_statistics`.
+`cached_statistics_match_the_pre_change_scan_field_for_field`,
+`regenerating_gives_identical_statistics` and
+`error_results_match_the_pre_change_implementation`.
 
 ## Reproduce
 
