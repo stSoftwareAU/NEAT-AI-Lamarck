@@ -208,7 +208,7 @@ impl From<serde_json::Error> for ObservationsError {
 }
 
 /// Quantile probabilities recorded in [`ScalarStats::quantiles`], ascending.
-pub const QUANTILE_PROBABILITIES: [f64; 7] = [0.01, 0.05, 0.25, 0.50, 0.75, 0.95, 0.99];
+const QUANTILE_PROBABILITIES: [f64; 7] = [0.01, 0.05, 0.25, 0.50, 0.75, 0.95, 0.99];
 
 /// The seven [`ScalarStats::quantiles`] of a column's reservoir sample (Issue #341).
 ///
