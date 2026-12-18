@@ -487,17 +487,19 @@ fn error_results_match_the_pre_change_implementation() {
     let on_disk = fs::read_to_string(&cache).unwrap();
     let corrupt = &on_disk[..on_disk.len() / 2];
     fs::write(&cache, corrupt).unwrap();
-    let parse_err = serde_json::from_str::<ObservationsStatistics>(corrupt)
+    // `legacy_err` is serde's own error for the same text, the reference the
+    // reload error must match.
+    let legacy_err = serde_json::from_str::<ObservationsStatistics>(corrupt)
         .expect_err("a truncated cache must not parse");
     match load_statistics(&cache) {
         Err(ObservationsError::Json(e)) => {
-            assert_eq!(e.line(), parse_err.line(), "reload error line");
-            assert_eq!(e.column(), parse_err.column(), "reload error column");
-            assert_eq!(e.classify(), parse_err.classify(), "reload error class");
-            assert_eq!(e.to_string(), parse_err.to_string(), "reload error text");
+            assert_eq!(e.line(), legacy_err.line(), "reload error line");
+            assert_eq!(e.column(), legacy_err.column(), "reload error column");
+            assert_eq!(e.classify(), legacy_err.classify(), "reload error class");
+            assert_eq!(e.to_string(), legacy_err.to_string(), "reload error text");
             assert_eq!(
                 ObservationsError::Json(e).to_string(),
-                format!("observations JSON error: {parse_err}")
+                format!("observations JSON error: {legacy_err}")
             );
         }
         other => panic!("expected a JSON reload error, got {other:?}"),
