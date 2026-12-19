@@ -544,6 +544,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A constant column no longer makes a correlation NaN or the cache unreadable (Issue #347).**
+  The Pearson sums cancelled two large, nearly equal values, so a constant
+  column whose value has no exact binary form (such as `0.1f32`) could round to
+  a slightly negative variance. `sqrt` of the negative product gave NaN, serde
+  wrote `null`, and `ensure_statistics` regenerated the cache on every run; when
+  the variance rounded slightly positive instead, the column got a spurious
+  correlation of about `1e-8`. Each column is now summed as its value minus a shift
+  taken from a record the pair includes (the first fully finite record, or the
+  pair's own first accepted record), so a record a pair excludes cannot flatten
+  its correlation, a constant column has exactly zero variance and reports `0`,
+  and `pearson` treats any non-finite or non-positive variance as a flat
+  column. `algorithmVersion` stays `1.1.0`: readable caches change only by
+  rounding, or from a spurious `~1e-8` to `0` for a constant column. Tests:
+  `constant_non_representable_column_gives_zero_correlations_and_a_reloadable_cache`
+  `a_variance_rounded_below_zero_is_flat`, `a_non_finite_variance_is_flat` and
+  `an_excluded_extreme_record_does_not_flatten_a_pairwise_correlation`.
 - **Non-finite records no longer make `observations.statistics` unreadable (Issue #343).**
   The input and target correlations summed NaN and ±Inf, so one non-finite
   record wrote `null` into the cache and it could not be reloaded. Each
