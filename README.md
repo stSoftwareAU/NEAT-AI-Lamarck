@@ -476,7 +476,12 @@ removed fields nothing consumed). Each correlation is pairwise-finite: it uses
 only the records where both of its columns are finite, the same rule the
 per-column moments follow, so one non-finite record can no longer make it NaN
 ([#343](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/343)). A pair with
-fewer than two such records reports `0`.
+fewer than two such records reports `0`. The sums are taken over each column's
+values minus its first finite value, so a constant column has exactly zero
+variance and every correlation with it is `0`; summed unshifted, a constant
+`0.1` column could round to a negative variance and a NaN correlation that left
+the cache unreadable
+([#347](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/347)).
 
 **Covariances are derived, never stored.** For an all-finite pair a covariance
 is exactly `r · σ_a · σ_b` from fields the cache already writes, so storing it

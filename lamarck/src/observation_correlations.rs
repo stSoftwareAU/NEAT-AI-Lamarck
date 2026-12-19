@@ -3,6 +3,15 @@
 //! A correlation between two columns uses only records where both values are
 //! finite (pairwise deletion), the same values `OnlineMoment` keeps for each
 //! column (Issue #343).
+//!
+//! Every sum is taken over a column's values minus that column's first finite
+//! value (its shift). Pearson correlation does not change when a column is
+//! shifted, and the shift keeps the variance `Σd² − (Σd)²/n` from cancelling
+//! two large, nearly equal sums: a constant column sums exact zeros, so its
+//! variance is exactly zero and each of its correlations is the flat value 0.
+//! Unshifted, a constant `0.1f32` column could round to a negative variance,
+//! and `sqrt` of the negative product gave NaN, which serde writes as `null`
+//! and cannot read back (Issue #347).
 
 /// Sums for one column pair over the records where both values are finite.
 #[derive(Clone, Copy, Default)]
@@ -43,6 +52,23 @@ pub(crate) struct CorrelationSums {
     /// Pair sums over records holding a non-finite value, allocated lazily.
     /// The input×input part is empty unless `compute_correlations`.
     partial: Option<(Vec<PairSums>, Vec<PairSums>)>,
+    /// Each column's shift: its first finite value, fixed before it is summed.
+    in_shift: Vec<Option<f64>>,
+    out_shift: Vec<Option<f64>>,
+    /// Scratch for one record: each value minus its column's shift, NaN when
+    /// the value is not finite.
+    in_dev: Vec<f64>,
+    out_dev: Vec<f64>,
+}
+
+/// `value` minus its column's shift, setting the shift from the first finite
+/// value; NaN for a non-finite value, which leaves the shift unset.
+fn shifted(shift: &mut Option<f64>, value: f32) -> f64 {
+    if !value.is_finite() {
+        return f64::NAN;
+    }
+    let v = f64::from(value);
+    v - *shift.get_or_insert(v)
 }
 
 impl CorrelationSums {
@@ -63,33 +89,47 @@ impl CorrelationSums {
             },
             in_out_cross: vec![0.0f64; n_in * n_out],
             partial: None,
+            in_shift: vec![None; n_in],
+            out_shift: vec![None; n_out],
+            in_dev: vec![0.0f64; n_in],
+            out_dev: vec![0.0f64; n_out],
         }
     }
 
     pub(crate) fn push(&mut self, inputs: &[f32], outputs: &[f32]) {
         let n_in = self.n_in;
         let n_out = self.n_out;
+        for ((dev, shift), &v) in self.in_dev.iter_mut().zip(&mut self.in_shift).zip(inputs) {
+            *dev = shifted(shift, v);
+        }
+        for ((dev, shift), &v) in self
+            .out_dev
+            .iter_mut()
+            .zip(&mut self.out_shift)
+            .zip(outputs)
+        {
+            *dev = shifted(shift, v);
+        }
+        let inputs = &self.in_dev;
+        let outputs = &self.out_dev;
         if inputs.iter().chain(outputs).all(|v| v.is_finite()) {
             self.finite_records += 1;
             for (i, &v) in inputs.iter().enumerate() {
-                let vf = f64::from(v);
-                self.in_sum[i] += vf;
-                self.in_sq[i] += vf * vf;
+                self.in_sum[i] += v;
+                self.in_sq[i] += v * v;
             }
             for (j, &v) in outputs.iter().enumerate() {
-                let vf = f64::from(v);
-                self.out_sum[j] += vf;
-                self.out_sq[j] += vf * vf;
+                self.out_sum[j] += v;
+                self.out_sq[j] += v * v;
             }
-            for (i, &xi) in inputs.iter().enumerate() {
-                let vi = f64::from(xi);
+            for (i, &vi) in inputs.iter().enumerate() {
                 if self.compute_correlations {
-                    for (j, &xj) in inputs.iter().enumerate().skip(i) {
-                        self.in_cross[i * n_in + j] += vi * f64::from(xj);
+                    for (j, &vj) in inputs.iter().enumerate().skip(i) {
+                        self.in_cross[i * n_in + j] += vi * vj;
                     }
                 }
-                for (j, &yj) in outputs.iter().enumerate() {
-                    self.in_out_cross[i * n_out + j] += vi * f64::from(yj);
+                for (j, &vj) in outputs.iter().enumerate() {
+                    self.in_out_cross[i * n_out + j] += vi * vj;
                 }
             }
             return;
@@ -106,21 +146,20 @@ impl CorrelationSums {
                 vec![PairSums::default(); n_in * n_out],
             )
         });
-        for (i, &xi) in inputs.iter().enumerate() {
-            if !xi.is_finite() {
+        for (i, &vi) in inputs.iter().enumerate() {
+            if !vi.is_finite() {
                 continue;
             }
-            let vi = f64::from(xi);
             if compute {
-                for (j, &xj) in inputs.iter().enumerate().skip(i) {
-                    if xj.is_finite() {
-                        in_pairs[i * n_in + j].add(vi, f64::from(xj));
+                for (j, &vj) in inputs.iter().enumerate().skip(i) {
+                    if vj.is_finite() {
+                        in_pairs[i * n_in + j].add(vi, vj);
                     }
                 }
             }
-            for (j, &yj) in outputs.iter().enumerate() {
-                if yj.is_finite() {
-                    in_out_pairs[i * n_out + j].add(vi, f64::from(yj));
+            for (j, &vj) in outputs.iter().enumerate() {
+                if vj.is_finite() {
+                    in_out_pairs[i * n_out + j].add(vi, vj);
                 }
             }
         }
@@ -200,10 +239,49 @@ fn pearson(n: f64, sum_a: f64, sum_b: f64, sum_ab: f64, sq_a: f64, sq_b: f64) ->
     let cov = sum_ab - (sum_a * sum_b) / n;
     let va = sq_a - (sum_a * sum_a) / n;
     let vb = sq_b - (sum_b * sum_b) / n;
+    // `Σd² ≥ (Σd)²/n` holds exactly, so a variance at or below zero is a flat
+    // column: exactly zero for a constant one, or rounding below zero for one
+    // whose spread is under f64 resolution. Its correlation is the flat value
+    // 0; `sqrt` of a negative product would be NaN (Issue #347).
+    if va <= 0.0 || vb <= 0.0 {
+        return 0.0;
+    }
     let denom = (va * vb).sqrt();
     if denom <= f64::EPSILON {
         0.0
     } else {
         (cov / denom).clamp(-1.0, 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Unshifted sums of a constant `0.1f32` column over 100 records round its
+    /// variance below zero. Shifted sums avoid that, but any variance at or
+    /// below zero is a flat column, so `pearson` must return 0, not NaN.
+    #[test]
+    fn a_variance_rounded_below_zero_is_flat() {
+        let n = 100;
+        let a = f64::from(0.1f32);
+        let (mut sum_a, mut sq_a, mut sum_b, mut sq_b, mut cross) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for k in 0..n {
+            let b = f64::from(k);
+            sum_a += a;
+            sq_a += a * a;
+            sum_b += b;
+            sq_b += b * b;
+            cross += a * b;
+        }
+        let n = f64::from(n);
+        let va = sq_a - (sum_a * sum_a) / n;
+        assert!(
+            va < 0.0,
+            "precondition: the variance must round below zero, got {va}"
+        );
+
+        assert_eq!(pearson(n, sum_a, sum_b, cross, sq_a, sq_b), 0.0);
+        assert_eq!(pearson(n, sum_b, sum_a, cross, sq_b, sq_a), 0.0);
     }
 }

@@ -1065,6 +1065,91 @@ mod tests {
         assert_eq!(reused.created_at_unix, 7);
     }
 
+    /// Two-pass Pearson correlation over `(a, b)` pairs, the reference the
+    /// streaming sums must agree with.
+    fn two_pass_pearson(a: &[f64], b: &[f64]) -> f64 {
+        let n = a.len() as f64;
+        let mean_a = a.iter().sum::<f64>() / n;
+        let mean_b = b.iter().sum::<f64>() / n;
+        let (mut cov, mut va, mut vb) = (0.0, 0.0, 0.0);
+        for (x, y) in a.iter().zip(b) {
+            cov += (x - mean_a) * (y - mean_b);
+            va += (x - mean_a) * (x - mean_a);
+            vb += (y - mean_b) * (y - mean_b);
+        }
+        cov / (va * vb).sqrt()
+    }
+
+    /// A constant input column whose value has no exact binary form (`0.1`,
+    /// `0.3`) beside a varying input and target (Issue #347). Summing such a
+    /// column record by record can round its variance below zero, which made
+    /// `sqrt` return NaN, wrote `null` and left the cache unreadable; at 0.1
+    /// over 1000 records it rounded slightly positive instead and gave a
+    /// spurious r(a,t) of about -3e-8. A constant column has zero variance, so
+    /// each of its correlations is the flat value 0, and the varying pair still
+    /// matches the two-pass value.
+    #[test]
+    fn constant_non_representable_column_gives_zero_correlations_and_a_reloadable_cache() {
+        for (constant, records) in [
+            (0.1f32, 100usize),
+            (0.1, 1_000),
+            (0.1, 10_001),
+            (0.3, 1_000),
+        ] {
+            let dir = tempdir().unwrap();
+            let mut values = Vec::with_capacity(records * 3);
+            let mut varying = Vec::with_capacity(records);
+            let mut target = Vec::with_capacity(records);
+            for k in 0..records {
+                let b = (k % 7) as f32 * 0.25 - 1.0;
+                let t = (k % 13) as f32 * 0.3 + b;
+                values.extend_from_slice(&[constant, b, t]);
+                varying.push(f64::from(b));
+                target.push(f64::from(t));
+            }
+            write_bin(dir.path(), "0.bin", &values);
+            let config = TrainingDataConfig::new(2, 1);
+            let generated =
+                generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+            let case = format!("constant {constant} over {records} records");
+
+            assert!(
+                generated
+                    .input_correlations
+                    .iter()
+                    .chain(&generated.input_target_correlations)
+                    .all(|r| r.is_finite()),
+                "{case}: every stored correlation must be finite, got {:?} and {:?}",
+                generated.input_correlations,
+                generated.input_target_correlations
+            );
+
+            // input_correlations is [aa, ab, bb]; input_target_correlations is [r(a,t), r(b,t)].
+            let inputs = &generated.input_correlations;
+            let targets = &generated.input_target_correlations;
+            assert_eq!(inputs[0], 0.0, "{case}: r(a,a)");
+            assert_eq!(inputs[1], 0.0, "{case}: r(a,b)");
+            assert_eq!(targets[0], 0.0, "{case}: r(a,t)");
+            let tol = 1e-12;
+            assert!(
+                (inputs[2] - 1.0).abs() < tol,
+                "{case}: r(b,b) {}",
+                inputs[2]
+            );
+            let expected = two_pass_pearson(&varying, &target);
+            assert!(
+                (targets[1] - expected).abs() < tol,
+                "{case}: r(b,t) {} want {expected}",
+                targets[1]
+            );
+
+            let path = statistics_path(dir.path(), StatsMode::Full);
+            let loaded =
+                load_statistics(&path).unwrap_or_else(|e| panic!("{case}: cache must reload: {e}"));
+            assert_eq!(loaded, generated, "{case}");
+        }
+    }
+
     /// Three fully finite records (0, 1, 2) and two partly non-finite records
     /// (3, 4). The fully finite records are summed in the column sums and then
     /// merged with the per-pair sums from the partly non-finite records. If the
