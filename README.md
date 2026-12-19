@@ -477,7 +477,8 @@ only the records where both of its columns are finite, the same rule the
 per-column moments follow, so one non-finite record can no longer make it NaN
 ([#343](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/343)). A pair with
 fewer than two such records reports `0`. The sums are taken over each column's
-values minus its first finite value, so a constant column has exactly zero
+values minus a shift taken from a record the pair uses (never one it excludes),
+so a constant column has exactly zero
 variance and every correlation with it is `0`; summed unshifted, a constant
 `0.1` column could round to a negative variance and a NaN correlation that left
 the cache unreadable

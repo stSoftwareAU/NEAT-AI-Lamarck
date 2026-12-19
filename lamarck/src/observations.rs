@@ -1150,6 +1150,67 @@ mod tests {
         }
     }
 
+    /// A record that a pair excludes must not set that pair's shift. An extreme
+    /// input in a record whose target is NaN would otherwise round every other
+    /// input deviation to the same value and flatten a perfect correlation
+    /// (review of #349). The first case excludes the record through the target;
+    /// the second through a third column, where the other two columns' pair
+    /// still sees the extreme record's neighbours.
+    #[test]
+    fn an_excluded_extreme_record_does_not_flatten_a_pairwise_correlation() {
+        let big = 2f32.powi(100);
+        let nan = f32::NAN;
+        let dir = tempdir().unwrap();
+        write_bin(
+            dir.path(),
+            "0.bin",
+            &[
+                big, nan, //
+                0.0, 0.0, //
+                1.0, 1.0, //
+                2.0, 2.0,
+            ],
+        );
+        let config = TrainingDataConfig::new(1, 1);
+        let generated =
+            generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+        assert!(
+            (generated.input_target_correlations[0] - 1.0).abs() < 1e-12,
+            "r(a,t) {:?}",
+            generated.input_target_correlations
+        );
+
+        // Inputs a, b and target t; the extreme record has a non-finite b, so
+        // the pair (a, t) takes it but the pair (a, b) must not.
+        let dir = tempdir().unwrap();
+        write_bin(
+            dir.path(),
+            "0.bin",
+            &[
+                big, nan, 5.0, //
+                0.0, 0.0, 0.0, //
+                1.0, 1.0, 1.0, //
+                2.0, 2.0, 2.0,
+            ],
+        );
+        let config = TrainingDataConfig::new(2, 1);
+        let generated =
+            generate_statistics(dir.path(), &config, StatsMode::Full, None, true).unwrap();
+        // input_correlations is [aa, ab, bb].
+        assert!(
+            (generated.input_correlations[1] - 1.0).abs() < 1e-12,
+            "r(a,b) {:?}",
+            generated.input_correlations
+        );
+        assert!(
+            generated
+                .input_correlations
+                .iter()
+                .chain(&generated.input_target_correlations)
+                .all(|r| r.is_finite())
+        );
+    }
+
     /// Three fully finite records (0, 1, 2) and two partly non-finite records
     /// (3, 4). The fully finite records are summed in the column sums and then
     /// merged with the per-pair sums from the partly non-finite records. If the

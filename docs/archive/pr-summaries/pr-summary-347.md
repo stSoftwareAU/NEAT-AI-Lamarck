@@ -3,9 +3,10 @@
 A constant column whose value has no exact binary form (such as `0.1f32`) no
 longer makes a Pearson correlation NaN or `observations.statistics`
 unreadable. The correlation sums are now taken over each column's values minus
-that column's first finite value, so a constant column has exactly zero variance
-and every correlation with it is `0`. `pearson` also treats any variance at or
-below zero as a flat column instead of taking `sqrt` of a negative product.
+a shift taken from a record the pair uses, so a constant column has exactly zero
+variance and every correlation with it is `0`. `pearson` also treats any
+non-finite or non-positive variance as a flat column instead of taking `sqrt` of
+a negative product or returning NaN.
 Closes #347.
 
 ## Spec
@@ -28,16 +29,22 @@ Closes #347.
 ### Essential Design Decisions
 
 - **Shifted sums, not a tolerance.** Pearson correlation does not change when a
-  column is shifted by a constant. Each column's shift is its first finite value
-  in scan order, set the first time that column is summed, so every full-record
-  and pairwise sum for the column uses the same shift. A constant column then
-  sums exact zeros, its variance is exactly `0`, and the existing flat guard
-  returns `0`. This is deterministic and needs no tuned relative tolerance, and
+  column is shifted by a constant. A shift is always a value of a record the
+  sums include, so a record a pair excludes cannot set it (a column-wide shift
+  from such a record, for example `2^100` beside a NaN target, rounds every
+  other deviation to one value and flattens a perfect correlation). The fully
+  finite records share the first fully finite record's values as shifts; each
+  pair of the partly non-finite records takes its own shift from its first
+  accepted record. At finish the pair's partial sums are translated
+  algebraically to the full records' shifts and added. A constant column then
+  sums exact zeros, its variance is exactly `0`, and the flat guard returns `0`. This is deterministic and needs no tuned relative tolerance, and
   it also removes most of the cancellation for near-constant columns.
-- **Explicit non-positive variance guard.** `Σd² ≥ (Σd)²/n` holds exactly, so a
+- **Explicit non-finite and non-positive variance guard.** A non-finite
+  variance or covariance (a sum overflowing f64) returns the flat value `0`
+  instead of NaN. `Σd² ≥ (Σd)²/n` holds exactly, so a
   variance at or below zero can only be a flat column or rounding of one whose
   spread is below f64 resolution. `pearson` returns the flat value `0` for it,
-  documented at the guard. This is a deliberate edge case, not a fallback: the
+  documented at the guard. These are deliberate edge cases, not a fallback: the
   alternative is NaN, which cannot be serialised.
 - **`ALGORITHM_VERSION` stays `1.1.0`.** Caches that held a NaN were unreadable
   and regenerate anyway. In readable caches the stored correlations change only
@@ -53,11 +60,11 @@ This is a backend/CLI change with no UI files.
 ```mermaid
 flowchart LR
     V[value v of column c] --> S{shift of c set?}
-    S -- no --> K[shift = v]
+    S -- no --> K[shift = v of a record the pair uses]
     S -- yes --> D
     K --> D[d = v − shift]
     D --> Sums[column, cross and pair sums of d]
-    Sums --> P{variance <= 0?}
+    Sums --> P{variance not finite or <= 0?}
     P -- yes --> Z[r = 0]
     P -- no --> R[r = cov / sqrt of va·vb]
 ```
@@ -67,7 +74,8 @@ flowchart LR
 - **met** — A non-positive or non-finite variance is treated as flat, and a
   constant column always reports `0`. — evidence:
   `lamarck/src/observation_correlations.rs` (`shifted`, `pearson`),
-  `observation_correlations::tests::a_variance_rounded_below_zero_is_flat`.
+  `observation_correlations::tests::a_variance_rounded_below_zero_is_flat`,
+  `observation_correlations::tests::a_non_finite_variance_is_flat`.
 - **met** — A regression test with a constant `0.1f32` input column beside a
   varying target asserts every stored correlation is finite and that
   `load_statistics` reads the cache back. — evidence:
@@ -98,9 +106,18 @@ flowchart LR
     asserts as a precondition that the variance rounds below zero, and asserts
     `pearson` returns `0` with the column on either side.
   - Red with the new guard removed: `left: NaN, right: 0.0`.
+- **Added**
+  `lamarck/src/observations.rs::an_excluded_extreme_record_does_not_flatten_a_pairwise_correlation`.
+  - Records `(2^100, NaN), (0,0), (1,1), (2,2)` must give `r(input,target) = 1`
+    (a column-wide shift from the first record gave `0`); and a three-column
+    case where the extreme record is excluded from one pair by a NaN in
+    another column keeps `r(a,b) = 1` with every correlation finite.
+- **Added**
+  `lamarck/src/observation_correlations.rs::a_non_finite_variance_is_flat`:
+  infinite or NaN sums give `0`, not NaN.
 - **Results on the final head:**
-  - `cargo test --workspace --all-features -- --test-threads=2`: 1109 passed,
-    0 failed.
+  - `cargo test --workspace --all-features -- --test-threads=2`: 1111 passed,
+    0 failed, 1 ignored.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings -D
     clippy::filter_next -D clippy::collapsible_if`: clean.
   - `cargo fmt --all -- --check` and `RUSTDOCFLAGS="-D warnings" cargo doc
