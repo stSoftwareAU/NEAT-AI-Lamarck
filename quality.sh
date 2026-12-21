@@ -84,11 +84,8 @@ echo "WHAT: workflow install pin gate behaviour (Issue #169)..."
 echo "Refusing floating package installs in workflow run: blocks (Issue #169)..."
 ./scripts/check-workflow-npm-pins.sh
 
-echo "WHAT: workflow Deno pin gate behaviour (Deno migration phase 0)..."
-./scripts/test-check-workflow-deno-pin.sh
-
-echo "Requiring setup-deno to install the Deno pinned in .deno-version..."
-./scripts/check-workflow-deno-pin.sh
+echo "Requiring setup-deno to install the family Deno pin (NEAT-AI-core#1059)..."
+./scripts/check-deno-pin.sh
 
 echo "WHAT: workflow container pin gate behaviour (Issue #212)..."
 ./scripts/test-check-workflow-container-pins.sh
