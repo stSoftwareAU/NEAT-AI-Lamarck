@@ -349,9 +349,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `scripts/check-deno-pin.sh` is now a byte-for-byte copy of core's canonical
   checker (it adds composite actions, checkout-before-setup-deno and a
   no-setup-deno-found failure to the old rules), `.deno-version` matches core's
-  2.9.9, and `quality.sh` runs the copied checker; the local
-  `check-workflow-deno-pin.sh` and its test are removed, since the behaviour
-  tests live in core.
+  2.9.9, and `quality.sh` runs the copied checker. `check-workflow-deno-pin.sh`
+  is now a thin wrapper that hands over to it, and its test runs the old pin
+  fixtures (plus a checkout-before-setup-deno case) against the shared checker,
+  so `ci.yml` needs no change. Both old names go once `ci.yml` calls
+  `check-deno-pin.sh` directly.
 
 - **`pick_influential` selects by partial selection (Issue #342).** The
   sensitivity ranking now takes the top `d` synapses with
