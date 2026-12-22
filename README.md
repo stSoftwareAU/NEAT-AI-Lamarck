@@ -2396,6 +2396,15 @@ the copied `family-pins.sh` must keep: a non-family or commented-out
 declaration is left byte-for-byte alone, and a pin it cannot rewrite fails loud
 instead of reading as "already current".
 
+The family **Deno pin** has the same shape (NEAT-AI-core#1059): `.deno-version`
+and its checker `scripts/check-deno-pin.sh` are byte-for-byte copies of
+NEAT-AI-core's. `quality.sh` runs the checker; its behaviour tests live in
+core. A Deno upgrade is one change in core, never an edit here. CI still calls
+the old names: `scripts/check-workflow-deno-pin.sh` is now a thin wrapper that
+hands over to `check-deno-pin.sh`, and `scripts/test-check-workflow-deno-pin.sh`
+runs the pin fixtures against the shared checker through it. Both go once
+`ci.yml` calls `check-deno-pin.sh` directly.
+
 > **Note** — `lamarck/Cargo.toml` deliberately carries no `[[bin]]` table.
 > Cargo already auto-discovers `src/main.rs` as a bin target named after the
 > package, so the table would restate the default. The canonical script reads

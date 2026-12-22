@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # WHAT: check-workflow-deno-pin.sh is a real Deno pin gate (Deno migration
-# phase 0).
+# phase 0). Since NEAT-AI-core#1059 it hands over to the shared
+# scripts/check-deno-pin.sh, so these fixtures test that shared checker
+# through the old name. This file stays only because ci.yml still calls it;
+# delete it (and the wrapper) once ci.yml runs scripts/check-deno-pin.sh.
 #
 # Runs the real gate against throwaway repo fixtures and asserts exit codes:
 # a `denoland/setup-deno` step must read `deno-version-file: .deno-version`,
@@ -95,6 +98,12 @@ runs:
         deno-version: v2.x
 YML
 assert_exit "composite action with deno-version: v2.x fails" 1 "$CHECK" --root "$action"
+
+# The shared checker also needs the checkout first: setup-deno reads
+# .deno-version from the workspace.
+no_checkout="$(fixture no-checkout '2.9.9\n' 'deno-version-file: .deno-version')"
+sed -i '/actions\/checkout/d' "$no_checkout/.github/workflows/ci.yml"
+assert_exit "setup-deno before any checkout fails" 1 "$CHECK" --root "$no_checkout"
 
 assert_exit "unknown option is invalid usage" 2 "$CHECK" --bogus
 
