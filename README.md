@@ -2398,10 +2398,8 @@ instead of reading as "already current".
 
 The family **Deno pin** has the same shape (NEAT-AI-core#1059): `.deno-version`
 and its checker `scripts/check-deno-pin.sh` are byte-for-byte copies of
-NEAT-AI-core's, refreshed on every PR by core's reusable workflow, called from
-[`.github/workflows/deno-pin-sync.yml`](./.github/workflows/deno-pin-sync.yml).
-`ci.yml` and `quality.sh` run the checker; its behaviour tests live in core. A
-Deno upgrade is one change in core, never an edit here.
+NEAT-AI-core's. `quality.sh` runs the checker; its behaviour tests live in
+core. A Deno upgrade is one change in core, never an edit here.
 
 > **Note** — `lamarck/Cargo.toml` deliberately carries no `[[bin]]` table.
 > Cargo already auto-discovers `src/main.rs` as a bin target named after the
