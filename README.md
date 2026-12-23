@@ -2496,9 +2496,12 @@ flowchart LR
 Bumping the pin is an ordinary dependency change landed in a reviewed PR. The
 markdownlint-cli2 pin itself now lives in NEAT-AI-core's shared Markdown lint
 action (NEAT-AI-core#1079), which `.github/workflows/markdown-lint.yml` calls
-pinned to a core commit SHA: bump it in core, then move that SHA here and
-re-run `./quality.sh`. The repository runs no Renovate app, and its Dependabot config
-covers the cargo ecosystem only, so nothing bumps the pin behind your back.
+pinned to a core commit SHA: bump it in core, and when core releases it
+Dependabot opens a PR here that moves that SHA (NEAT-AI-core#1081). The SHA's
+trailing comment names the core release it is (`# v0.47.15`), which is the shape
+Dependabot rewrites. The repository runs no Renovate app, and the Dependabot
+config's `github-actions` entry is allowed only `stSoftwareAU/NEAT-AI-core*`, so
+nothing else bumps an action pin behind your back.
 
 ### Workflow container pin gate (Issue #212)
 
@@ -2573,7 +2576,9 @@ flowchart LR
 or reduced to a stub GitHub would reject: it requires the config to exist where
 GitHub reads it, to declare `version: 2`, and to carry a
 `package-ecosystem: "cargo"` entry naming a `directory` (or `directories`) and a
-`schedule.interval` Dependabot accepts.
+`schedule.interval` Dependabot accepts. The same file's `github-actions` entry,
+allowed only `stSoftwareAU/NEAT-AI-core*` with a seven-day cooldown, moves the
+Markdown lint pin to each new core release (NEAT-AI-core#1081).
 
 ```bash
 ./scripts/check-dependabot-config.sh                 # .github/dependabot.yml
