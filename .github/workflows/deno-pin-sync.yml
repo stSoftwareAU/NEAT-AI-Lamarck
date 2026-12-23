@@ -28,4 +28,9 @@ jobs:
     permissions:
       contents: write
     uses: stSoftwareAU/NEAT-AI-core/.github/workflows/deno-pin-sync.yml@Develop
-    secrets: inherit
+    # Only the push credentials the reusable workflow declares, never every
+    # repository secret (Semgrep secrets-inherit).
+    secrets:
+      ACTIONS_PUSH_APP_CLIENT_ID: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+      ACTIONS_PUSH_APP_PRIVATE_KEY: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+      ACTIONS_PUSH: ${{ secrets.ACTIONS_PUSH }}
