@@ -345,6 +345,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The Deno pin is refreshed from NEAT-AI-core on every PR (NEAT-AI-core#1059).**
+  `.github/workflows/deno-pin-sync.yml` calls core's reusable Deno pin sync
+  workflow, and CI's Project Validation runs `scripts/check-deno-pin.sh`
+  directly. The two wrapper scripts kept by #350, `check-workflow-deno-pin.sh`
+  and its test, are removed.
+
 - **The Deno pin has one home in NEAT-AI-core (NEAT-AI-core#1059).**
   `scripts/check-deno-pin.sh` is now a byte-for-byte copy of core's canonical
   checker (it adds composite actions, checkout-before-setup-deno and a
