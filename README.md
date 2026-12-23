@@ -2493,9 +2493,11 @@ flowchart LR
     D -- no --> E["fail loud — CI blocked"]
 ```
 
-Bumping the pin is an ordinary dependency change: update the version in
-`.github/workflows/markdown-lint.yml`, re-run `./quality.sh`, and land it in a
-reviewed PR. The repository runs no Renovate app, and its Dependabot config
+Bumping the pin is an ordinary dependency change landed in a reviewed PR. The
+markdownlint-cli2 pin itself now lives in NEAT-AI-core's shared Markdown lint
+action (NEAT-AI-core#1079), which `.github/workflows/markdown-lint.yml` calls
+pinned to a core commit SHA: bump it in core, then move that SHA here and
+re-run `./quality.sh`. The repository runs no Renovate app, and its Dependabot config
 covers the cargo ecosystem only, so nothing bumps the pin behind your back.
 
 ### Workflow container pin gate (Issue #212)
