@@ -208,6 +208,8 @@ assert_output_contains "wrong version names version 2" "version: 2" \
 # The repository's own configuration must satisfy the gate (Issue #215).
 assert_exit "repository dependabot config → pass" 0 "$CHECK"
 assert_output_contains "verbose run names the cargo ecosystem" "cargo" "$CHECK" --verbose
+# Its github-actions entry moves the Markdown lint pin (NEAT-AI-core#1081).
+assert_exit "repository github-actions entry → pass" 0 "$CHECK" --ecosystem github-actions
 
 # Usage errors and fail-loud behaviour.
 assert_exit "unknown option → usage error" 2 "$CHECK" --nonsense
