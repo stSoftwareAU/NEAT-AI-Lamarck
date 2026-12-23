@@ -162,10 +162,10 @@ assert_output_contains "failure names the package" "markdownlint-cli2" \
   "$CHECK" --dir "$WORK/floating"
 
 # The repository's own workflows must satisfy the gate (Issue #169).
+# The markdownlint-cli2 install moved into NEAT-AI-core's shared lint action
+# (NEAT-AI-core#1079), which pins it to an exact version, so this repository's
+# workflows no longer carry that install line to assert on.
 assert_exit "repository workflows → pass" 0 "$CHECK"
-assert_output_matches "markdown-lint install is pinned" \
-  "^OK[[:space:]]+markdown-lint\.yml:[0-9]+: markdownlint-cli2@[0-9]+\.[0-9]+\.[0-9]+" \
-  "$CHECK" --verbose
 
 # Usage errors and fail-loud behaviour.
 assert_exit "missing directory → usage error" 2 "$CHECK" --dir "$WORK/nope"

@@ -345,6 +345,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The Markdown lint calls NEAT-AI-core's shared action
+  (NEAT-AI-core#1079).** `markdown-lint.yml` keeps its `markdownlint` job,
+  triggers and draft gate, and its own checkout, Node setup and
+  markdownlint-cli2 install become
+  `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop`, which
+  runs markdownlint-cli2 0.23.3 (was 0.23.2) on Node 26.15.1 against this
+  repository's `.markdownlint-cli2.yaml`. `scripts/test-check-workflow-npm-pins.sh`
+  no longer asserts the install line that moved into core; the gate itself
+  still scans every workflow here.
+
 - **The Deno pin is refreshed from NEAT-AI-core on every PR (NEAT-AI-core#1059).**
   `.github/workflows/deno-pin-sync.yml` calls core's reusable Deno pin sync
   workflow, and CI's Project Validation runs `scripts/check-deno-pin.sh`
