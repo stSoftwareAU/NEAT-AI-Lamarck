@@ -167,11 +167,10 @@ jobs:
       - name: Refuse floating package installs in workflow steps (Issue #169)
         run: ./scripts/check-workflow-npm-pins.sh
 
-      - name: WHAT — workflow Deno pin gate behaviour (Deno migration phase 0)
-        run: ./scripts/test-check-workflow-deno-pin.sh
-
-      - name: Require setup-deno to install the Deno pinned in .deno-version
-        run: ./scripts/check-workflow-deno-pin.sh
+      # Canonical copy of NEAT-AI-core's checker (NEAT-AI-core#1059); its
+      # behaviour tests live in core.
+      - name: Require setup-deno to install the family Deno pin in .deno-version
+        run: ./scripts/check-deno-pin.sh
 
       - name: WHAT — workflow container pin gate behaviour (Issue #212)
         run: ./scripts/test-check-workflow-container-pins.sh
