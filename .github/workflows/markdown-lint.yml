@@ -16,9 +16,10 @@ name: Markdown Lint
 # repository's. The globs and rules still come from this repository's own
 # `.markdownlint-cli2.yaml`. Inside the action every third-party `uses:` is
 # pinned to a commit SHA (Issues #24 and #100) and markdownlint-cli2 to an
-# exact version (Issue #169). The action itself is followed at `@Develop`, like
-# core's reusable workflows in `deno-pin-sync.yml`, so that a bump is one
-# change in core; core's Develop is protected by review.
+# exact version (Issue #169). The action itself is pinned to a core commit SHA
+# with a trailing comment, because the organisation requires every action to be
+# pinned to a full commit SHA; moving the family lint forward means moving this
+# SHA.
 
 on:
   # Issue #371: this is a lint/checker workflow, so it gates the pull request
@@ -50,9 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Checks this repository out without persisted credentials (Issue #384),
-      # sets up an exact patched Node and runs the pinned markdownlint-cli2.
-      # Semgrep's mutable-action-tag rule asks for a commit SHA; this one
-      # reference follows core's review-protected Develop by design
-      # (NEAT-AI-core#1079), so the rule is suppressed on this line only.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+      # The family's one Markdown lint lives in NEAT-AI-core (NEAT-AI-core#1079):
+      # it checks this repository out without persisted credentials
+      # (Issue #384), sets up an exact patched Node and runs the pinned
+      # markdownlint-cli2. It is pinned to a core commit because the
+      # organisation requires SHA-pinned actions; moving the lint forward
+      # means moving this SHA.
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
