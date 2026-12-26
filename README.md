@@ -2577,8 +2577,9 @@ or reduced to a stub GitHub would reject: it requires the config to exist where
 GitHub reads it, to declare `version: 2`, and to carry a
 `package-ecosystem: "cargo"` entry naming a `directory` (or `directories`) and a
 `schedule.interval` Dependabot accepts. The same file's `github-actions` entry,
-allowed only `stSoftwareAU/NEAT-AI-core*` with a seven-day cooldown, moves the
-Markdown lint pin to each new core release (NEAT-AI-core#1081).
+allowed only `stSoftwareAU/NEAT-AI-core*` with no cooldown for our own modules
+(NEAT-AI-Backpropagation#261), moves the Markdown lint pin to each new core
+release (NEAT-AI-core#1081).
 
 ```bash
 ./scripts/check-dependabot-config.sh                 # .github/dependabot.yml
