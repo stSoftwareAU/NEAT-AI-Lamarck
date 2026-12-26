@@ -100,6 +100,8 @@ action_case "conflicted rebase not aborted → fail" 1 's|rebase --abort|status|
 action_case "force push → fail" 1 's|push origin "HEAD:|push --force origin "HEAD:|'
 action_case "+refspec force push → fail" 1 's|push origin "HEAD:|push origin "+HEAD:|'
 
+action_case "base64 credential not masked → fail" 1 '/::add-mask::/d'
+
 # Rule 11: an inline copy of the push logic in a workflow is the drift this
 # gate exists to stop.
 workflows_case "workflow grows an inline push → fail" 1 version-increment.yml '
@@ -123,6 +125,9 @@ workflows_case "push logic only in a comment → pass" 0 auto-format.yml '
 workflows_case "caller drops push-pat → fail" 1 family-sync.yml '!/^[[:space:]]*push-pat:/'
 workflows_case "caller drops the App client id → fail" 1 auto-format.yml '!/^[[:space:]]*app-client-id:/'
 workflows_case "caller drops the App private key → fail" 1 version-increment.yml '!/^[[:space:]]*app-private-key:/'
+
+# Rule 13: a caller with no patch made its change in the job holding the token.
+workflows_case "caller commits its own working tree → fail" 1 version-increment.yml '!/^[[:space:]]*patch-artifact:/'
 
 if [[ "$FAILS" -ne 0 ]]; then
   echo "test-check-bot-push-action: $FAILS failure(s)" >&2

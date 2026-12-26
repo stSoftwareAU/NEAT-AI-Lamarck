@@ -20,7 +20,8 @@
 #    8. Tell a deleted head branch (`ls-remote` exit 2) apart from an
 #       unreachable origin, which must fail rather than skip the push.
 #    9. Rebase before pushing, aborting a conflicted rebase.
-#   10. Push through a per-command `extraheader`, and never force-push.
+#   10. Push through a per-command `extraheader`, never force-push, and mask
+#       the base64 credential (GitHub masks only the token itself).
 #
 # Every workflow must:
 #   11. Carry no inline copy of the push logic (`create-github-app-token`,
@@ -28,6 +29,8 @@
 #   12. Pass the App secrets and ACTIONS_PUSH on every call to the action, so
 #       no caller silently falls back to GITHUB_TOKEN (whose pushes start no
 #       new workflow run).
+#   13. Hand the action a patch on every call, so the scripts that made the
+#       change run in another job, one without the push credentials.
 #
 # Exit codes: 0 every rule holds, 1 at least one rule is broken, 2 invalid
 # invocation.
@@ -172,13 +175,19 @@ if has 'http\.https://github\.com/\.extraheader=' && has 'push[[:space:]]+origin
 else
   fail "no 'push origin' through an http extraheader"
 fi
+# shellcheck disable=SC2016  # the literal text, not an expansion
+if grep -qF 'echo "::add-mask::${AUTH_B64}"' "$BODY" && grep -qF 'basic ${AUTH_B64}"' "$BODY"; then
+  ok "masks the base64 credential"
+else
+  fail "the base64 credential is not masked — GitHub masks the token itself, not this form"
+fi
 if has 'push([[:space:]]+[^[:space:]]+)*[[:space:]]+(--force|-f|--force-with-lease)([[:space:]=]|$)|[[:space:]]"?\+HEAD:'; then
   fail "the push is forced — it would overwrite commits another job pushed"
 else
   ok "the push is never forced"
 fi
 
-# 11 and 12. Callers delegate, and pass the secrets.
+# 11, 12 and 13. Callers delegate, and pass the secrets and a patch.
 shopt -s nullglob
 workflows=("$WORKFLOWS_DIR"/*.yml "$WORKFLOWS_DIR"/*.yaml)
 shopt -u nullglob
@@ -199,17 +208,19 @@ for workflow in ${workflows[@]+"${workflows[@]}"}; do
       if (!bot) return
       if (!app_id) print "step \"" step "\" does not pass app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}"
       if (!app_key) print "step \"" step "\" does not pass app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}"
+      if (!patch) print "step \"" step "\" passes no patch-artifact — run the scripts in a job without the push credentials"
       if (!pat) print "step \"" step "\" does not pass push-pat: ${{ secrets.ACTIONS_PUSH }}"
     }
     /^[[:space:]]*-[[:space:]]+(name|uses):/ {
       report()
-      bot = 0; app_id = 0; app_key = 0; pat = 0; step = $0
+      bot = 0; app_id = 0; app_key = 0; pat = 0; patch = 0; step = $0
       sub(/^[[:space:]]*-[[:space:]]+(name|uses):[[:space:]]*/, "", step)
     }
     /uses:[[:space:]]*"?\.\/\.github\/actions\/bot-push"?[[:space:]]*$/ { bot = 1 }
     /^[[:space:]]*app-client-id:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH_APP_CLIENT_ID[[:space:]]*\}\}/ { app_id = 1 }
     /^[[:space:]]*app-private-key:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH_APP_PRIVATE_KEY[[:space:]]*\}\}/ { app_key = 1 }
     /^[[:space:]]*push-pat:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH[[:space:]]*\}\}/ { pat = 1 }
+    /^[[:space:]]*patch-artifact:[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*$/ { patch = 1 }
     END { report() }
   ' "$wf_body")
 done
