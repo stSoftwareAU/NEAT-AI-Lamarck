@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Push credentials are kept away from the scripts the bot jobs run.**
+  `family-sync.yml`, `version-increment.yml` and `auto-format.yml` now run their
+  scripts in a job with read-only access and no secret; a second job commits the
+  patch it hands over, limited to the paths each workflow owns. The base64 form
+  of the push credential is masked in the log, `codespell` is hash-pinned in CI
+  (`.github/requirements/codespell-requirements.txt`), and the Semgrep job no
+  longer receives `SEMGREP_APP_TOKEN`, which makes `semgrep ci` refuse
+  `--config`.
+
 ### Added
 
 - **Structural add can propose an IF condition term (Issue #325).** When the

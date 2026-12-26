@@ -29,6 +29,10 @@
 # place and report success — the exact "absence of a failure is not success"
 # shape this repository refuses.
 #
+# The fetched scripts are code nobody here has reviewed yet, so they run in a
+# job that can only read the repository and is given no secret. It hands its
+# change over as a patch, and the `commit` job commits that without running it.
+#
 # Pushes through the shared `.github/actions/bot-push` action (Issue #252):
 # App token -> ACTIONS_PUSH -> GITHUB_TOKEN, rebased before the push.
 # `version-increment.yml` is paths-filtered to `lamarck/src/**`,
@@ -64,7 +68,11 @@ jobs:
     # forks, so the job would fail rather than sync.
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      changed: ${{ steps.message.outputs.commit_message != '' }}
+      commit: ${{ steps.checkout.outputs.commit }}
+      commit_message: ${{ steps.message.outputs.commit_message }}
     env:
       PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
       CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
@@ -74,6 +82,7 @@ jobs:
 
     steps:
       - name: Checkout PR branch
+        id: checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
         with:
           ref: ${{ github.event.pull_request.head.ref }}
@@ -163,9 +172,7 @@ jobs:
           # green and nothing having built it.
           cargo test --workspace --all-features -- --test-threads=2
 
-      # Resolve the commit message here so the push step runs no repository
-      # script alongside the push token.
-      - name: Compose the sync commit message
+      - name: Compose the sync commit message and patch
         id: message
         if: steps.compare.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
         env:
@@ -194,18 +201,50 @@ jobs:
             printf '%s' "$body"
             echo "SYNC_COMMIT_MESSAGE_EOF"
           } >>"$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086  # space-separated path lists, on purpose
+          git diff --binary -- $CANONICAL_PATHS $PINNED_PATHS >"$RUNNER_TEMP/change.patch"
+
+      - name: Hand the change to the commit job
+        if: steps.compare.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: family-sync
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # their patch, limited to `add-paths`, and commits it.
+  commit:
+    name: Commit the refreshed scripts and the moved pin
+    needs: family-sync
+    if: needs.family-sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      # The commit the patch was made from; the push rebases it onto the branch.
+      - name: Checkout the patched commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+        with:
+          ref: ${{ needs.family-sync.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
 
       # One commit, one push: a refreshed script and a moved pin travel
       # together, so neither can race the other onto the branch. The shared
       # bot-push action (Issue #252) rebases onto whatever version-increment
       # pushed while this job ran, so a concurrent commit is not clobbered.
       - name: Commit and push the refreshed scripts and the moved pin
-        if: steps.compare.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
         uses: ./.github/actions/bot-push
         with:
           branch: ${{ github.event.pull_request.head.ref }}
-          commit-message: ${{ steps.message.outputs.commit_message }}
-          add-paths: ${{ env.CANONICAL_PATHS }} ${{ env.PINNED_PATHS }}
+          commit-message: ${{ needs.family-sync.outputs.commit_message }}
+          patch-artifact: family-sync
+          add-paths: scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh lamarck/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
           push-pat: ${{ secrets.ACTIONS_PUSH }}

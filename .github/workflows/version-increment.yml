@@ -17,6 +17,10 @@
 # and, once the milestone branch carried one bump, read "already ahead of
 # base" for every later sub-issue PR.
 #
+# The bump script sources `scripts/runlib.sh`, which Family Sync refreshes from
+# NEAT-AI-core, so it runs in a job that can only read the repository and is
+# given no secret. The `commit` job commits the resulting patch.
+#
 # Pushes through the shared `.github/actions/bot-push` action (Issue #252):
 # App token → ACTIONS_PUSH → GITHUB_TOKEN, rebased onto concurrent bot pushes.
 name: Version Increment
@@ -39,8 +43,7 @@ on:
       - ".github/workflows/version-increment.yml"
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: version-increment-${{ github.ref }}
@@ -52,9 +55,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    outputs:
+      changed: ${{ steps.bump.outputs.changed }}
+      commit: ${{ steps.checkout.outputs.commit }}
 
     steps:
       - name: Checkout PR branch
+        id: checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           ref: ${{ github.event.pull_request.head.ref }}
@@ -82,6 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           if ./scripts/bump-lamarck-version.sh --base-ref "origin/${PR_BASE_REF}"; then
+            git diff --binary -- lamarck/Cargo.toml Cargo.lock >"$RUNNER_TEMP/change.patch"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           else
             status=$?
@@ -92,13 +100,43 @@ jobs:
             exit "$status"
           fi
 
+      - name: Hand the change to the commit job
+        if: steps.bump.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: version-increment
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # their patch, limited to `add-paths`, and commits it.
+  commit:
+    name: Commit the version bump
+    needs: version-increment
+    if: needs.version-increment.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      # The commit the patch was made from; the push rebases it onto the branch.
+      - name: Checkout the patched commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+        with:
+          ref: ${{ needs.version-increment.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
       # Push auth and hardening live in the shared bot-push action (Issue #252).
       - name: Commit and push version bump
-        if: steps.bump.outputs.changed == 'true'
         uses: ./.github/actions/bot-push
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: auto-increment versions for changed projects"
+          patch-artifact: version-increment
           add-paths: lamarck/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}

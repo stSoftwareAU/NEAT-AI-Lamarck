@@ -11,7 +11,10 @@
 # Hardening, kept in one place:
 #   - git and base64 run from absolute paths, every git call disables hooks, and
 #     no repository script runs while the token is in the environment;
-#   - the token reaches git only as a per-command `extraheader`, never on disk;
+#   - the token reaches git only as a per-command `extraheader`, never on disk,
+#     and its base64 form is masked in the log;
+#   - a caller that ran scripts hands its change over as a patch from a job
+#     without the token, and only the paths it names are applied;
 #   - a head branch deleted while the job ran is a notice, but an unreachable
 #     origin is an error — a network blip is never reported as success;
 #   - the commit is rebased onto whatever landed while the job ran, so a
@@ -32,6 +35,10 @@ inputs:
     description: Space-separated paths to stage; empty stages every tracked modification.
     required: false
     default: ""
+  patch-artifact:
+    description: Name of an artifact holding one `change.patch`, made by the job that ran the scripts. Only its parts under add-paths are applied and committed, and none of it is run. Empty commits the working tree.
+    required: false
+    default: ""
   app-client-id:
     description: The push App's client id (secrets.ACTIONS_PUSH_APP_CLIENT_ID); empty skips the mint.
     required: false
@@ -48,6 +55,13 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Fetch the patch to commit
+      if: inputs.patch-artifact != ''
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      with:
+        name: ${{ inputs.patch-artifact }}
+        path: ${{ runner.temp }}/${{ inputs.patch-artifact }}
+
     - name: Mint repo-scoped push token
       id: push-token
       if: inputs.app-client-id != '' && inputs.app-private-key != ''
@@ -64,6 +78,7 @@ runs:
         BRANCH: ${{ inputs.branch }}
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         ADD_PATHS: ${{ inputs.add-paths }}
+        PATCH_FILE: ${{ inputs.patch-artifact != '' && format('{0}/{1}/change.patch', runner.temp, inputs.patch-artifact) || '' }}
         GH_PAT: ${{ steps.push-token.outputs.token || inputs.push-pat || github.token }}
       run: |
         set -euo pipefail
@@ -71,14 +86,24 @@ runs:
         BASE64=/usr/bin/base64
         "$GIT" -c core.hooksPath=/dev/null config user.name "github-actions[bot]"
         "$GIT" -c core.hooksPath=/dev/null config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        if [ -n "$ADD_PATHS" ]; then
+        if [ -n "$PATCH_FILE" ]; then
+          if [ -z "$ADD_PATHS" ]; then
+            echo "::error::a patch needs 'add-paths' naming what it may change"
+            exit 1
+          fi
+          read -r -a allowed <<<"$ADD_PATHS"
+          "$GIT" -c core.hooksPath=/dev/null apply --index "${allowed[@]/#/--include=}" "$PATCH_FILE"
+        elif [ -n "$ADD_PATHS" ]; then
           # shellcheck disable=SC2086  # a space-separated path list, on purpose
           "$GIT" -c core.hooksPath=/dev/null add -- $ADD_PATHS
         else
           "$GIT" -c core.hooksPath=/dev/null add -u
         fi
         "$GIT" -c core.hooksPath=/dev/null commit -m "$COMMIT_MESSAGE"
-        AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_PAT" | "$BASE64" -w0)"
+        # GitHub masks the token itself, not its base64 form.
+        AUTH_B64="$(printf 'x-access-token:%s' "$GH_PAT" | "$BASE64" -w0)"
+        echo "::add-mask::${AUTH_B64}"
+        AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
         # `--exit-code` returns 2 for "no matching ref" but other non-zero codes
         # for a transport or auth failure; only the former means the branch is
         # gone. stderr is kept, not discarded.
