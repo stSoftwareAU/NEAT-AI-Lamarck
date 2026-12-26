@@ -140,19 +140,15 @@ assert_exit "no cmp byte comparison → fail" 1 "$CHECK" "$NO_CMP"
 
 # Rule 11 — the idempotency guard; without it every PR gets an empty commit.
 NO_GUARD="$TMP_DIR/no-guard.yml"
-grep -vE "steps\.(compare|pins)\.outputs\.changed" "$WORKFLOW" >"$NO_GUARD"
+grep -vE "(steps\.(compare|pins)|needs\.family-sync)\.outputs\.changed" "$WORKFLOW" >"$NO_GUARD"
 assert_exit "no change-detection guard → fail" 1 "$CHECK" "$NO_GUARD"
 
-# Losing the guard on the *pushing* step alone must still fail: the
-# token-minting step keeps its own guard, so a rule that only asks whether any
-# step is guarded would wave this through and commit an empty change per PR.
+# Losing the guard on the *pushing* job alone must still fail: the job that runs
+# the scripts keeps its own guards, so a rule that only asks whether any step is
+# guarded would wave this through and commit an empty change per PR.
 PUSH_UNGUARDED="$TMP_DIR/push-unguarded.yml"
-awk '
-  /^      - name: Commit and push the refreshed scripts and the moved pin$/ { in_push = 1; print; next }
-  in_push && /^[[:space:]]*if: steps\.compare\.outputs\.changed/ { in_push = 0; next }
-  { print }
-' "$WORKFLOW" >"$PUSH_UNGUARDED"
-assert_exit "push step loses its guard → fail" 1 "$CHECK" "$PUSH_UNGUARDED"
+grep -v '^    if: needs\.family-sync\.outputs\.changed' "$WORKFLOW" >"$PUSH_UNGUARDED"
+assert_exit "push job loses its guard → fail" 1 "$CHECK" "$PUSH_UNGUARDED"
 
 # A workflow that never pushes cannot sync anything.
 NO_PUSH="$TMP_DIR/no-push.yml"
@@ -207,8 +203,7 @@ assert_exit "family-pins.sh fetched but never run → fail" 1 "$CHECK" "$NO_PIN_
 # Rule 15 — a moved pin that is not staged dies with the runner, and
 # version-increment.yml never sees the Cargo.lock change that bumps the crate.
 NO_PIN_STAGED="$TMP_DIR/no-pin-staged.yml"
-# shellcheck disable=SC2016  # the workflow's own `$VAR` text, not an expansion
-sed -E 's|add-paths: \$\{\{ env\.CANONICAL_PATHS \}\} \$\{\{ env\.PINNED_PATHS \}\}|add-paths: ${{ env.CANONICAL_PATHS }}|' \
+sed -E 's|^([[:space:]]*add-paths: .*) lamarck/Cargo\.toml Cargo\.lock$|\1|' \
   "$WORKFLOW" >"$NO_PIN_STAGED"
 assert_exit "moved pin not staged → fail" 1 "$CHECK" "$NO_PIN_STAGED"
 

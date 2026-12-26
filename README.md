@@ -2647,26 +2647,33 @@ their changes back to the PR branch through one composite action,
 [`.github/actions/bot-push`](./.github/actions/bot-push/action.yml)
 (Issue #252). Previously each workflow carried its own copy of the token mint and the
 push, and the copies had already drifted apart. The action mints a repo-scoped
-App token, then commits the paths it is given (or every tracked modification)
-and pushes with the App token → `ACTIONS_PUSH` → `GITHUB_TOKEN` fallback chain.
-It uses absolute `git`/`base64` paths, disables hooks and passes the token only
-as a per-command `extraheader`. A head branch deleted mid-run is skipped, but an
+App token, then commits the paths it is given and pushes with the App token → `ACTIONS_PUSH` → `GITHUB_TOKEN` fallback chain.
+It uses absolute `git`/`base64` paths, disables hooks, passes the token only
+as a per-command `extraheader` and masks its base64 form in the log.
+
+The scripts these workflows run (some of them fetched from NEAT-AI-core before
+anyone here has reviewed them) run in a job that can only read the repository and
+is given no secret. That job hands its change over as a patch artifact, and a
+second job, `commit`, calls the action, which applies only the parts of the patch
+under the paths the caller names and runs none of it. A head branch deleted mid-run is skipped, but an
 unreachable origin fails the job. The commit is rebased onto whatever another
 bot job pushed in the meantime, never force-pushed.
 `scripts/check-bot-push-action.sh` (run from `quality.sh` and CI) validates the
 action. It also fails when a workflow grows its own push logic back, or calls
-the action without the push secrets. `scripts/test-check-bot-push-action.sh`
+the action without a patch or the push secrets. `scripts/test-check-bot-push-action.sh`
 exercises each rule.
 
 ```mermaid
 sequenceDiagram
     participant W as Bot workflow (auto-format / version-increment / family-sync)
+    participant C as its commit job
     participant A as .github/actions/bot-push
     participant O as origin (PR head branch)
     W->>W: make changes, resolve commit message (no token in scope)
-    W->>A: branch, commit-message, add-paths, App secrets, ACTIONS_PUSH
+    W->>C: change.patch, commit SHA, commit message
+    C->>A: branch, commit-message, patch-artifact, add-paths, App secrets, ACTIONS_PUSH
     A->>A: mint App token (if configured), else ACTIONS_PUSH, else GITHUB_TOKEN
-    A->>A: git add + commit
+    A->>A: git apply (add-paths only) + commit
     A->>O: ls-remote (exit 2 → branch gone, skip — other → fail)
     A->>O: fetch, rebase onto origin/branch (conflict → abort, fail)
     A->>O: push HEAD:branch (never forced)

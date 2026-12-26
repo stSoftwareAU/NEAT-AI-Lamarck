@@ -199,14 +199,21 @@ fi
 # 11. The step that actually pushes must carry the change-detection guard.
 # Checking only that *some* step has one is not enough: the token-minting step
 # is guarded too, so a guard lost from the push step alone would slip through
-# and commit an empty change on every PR.
+# and commit an empty change on every PR. The guard may sit on the step or on
+# its whole job (`needs.*.outputs.*`).
 pushing_step_is_guarded() {
   awk '
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (in_step && has_push) { print (has_guard ? "guarded" : "unguarded") }
+      in_step = 0; job_guard = 0
+      next
+    }
+    /^    if:[[:space:]]*.*needs\.[A-Za-z0-9_-]+\.outputs\./ { job_guard = 1 }
     # A step begins at a `- name:` entry; everything until the next one belongs
     # to it.
     /^[[:space:]]*-[[:space:]]*name:/ {
       if (in_step && has_push) { print (has_guard ? "guarded" : "unguarded") }
-      in_step = 1; has_push = 0; has_guard = 0
+      in_step = 1; has_push = 0; has_guard = job_guard
       next
     }
     !in_step { next }
@@ -223,7 +230,7 @@ verdicts="$(pushing_step_is_guarded)"
 if [[ -z "$verdicts" ]]; then
   fail "no step pushes to origin — the refreshed copy would never reach the PR branch"
 elif grep -q 'unguarded' <<<"$verdicts"; then
-  fail "the step that pushes has no 'if: steps.*.outputs.*' change-detection guard — every PR would get an empty commit"
+  fail "the step that pushes has no 'if: steps.*.outputs.*' or 'if: needs.*.outputs.*' change-detection guard — every PR would get an empty commit"
 else
   ok "the pushing step is conditional on change-detection output (idempotent guard)"
 fi
