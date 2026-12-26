@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **A crashed Semgrep scan now fails its check (NEAT-AI#4425).** `semgrep ci`
+  exits 0 by default when Semgrep itself fails, so the check could pass without a
+  completed scan. `semgrep.yml` now passes `--no-suppress-errors`.
 - **Push credentials are kept away from the scripts the bot jobs run.**
   `family-sync.yml`, `version-increment.yml` and `auto-format.yml` now run their
   scripts in a job with read-only access and no secret; a second job commits the
