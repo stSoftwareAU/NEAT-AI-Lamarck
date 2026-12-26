@@ -11,7 +11,8 @@ name: Deno Pin Sync
 # repository's push credentials: a change to it must be reviewed here first
 # (NEAT-AI#4404). Pinning does not freeze the Deno pin. The called workflow names
 # core's `Develop` itself when it fetches the two files, so they stay current
-# whichever commit is pinned.
+# whichever commit is pinned. The trailing comment names the core release that
+# SHA is, so Dependabot moves both to each new core release.
 
 on:
   pull_request:
@@ -28,7 +29,7 @@ jobs:
   deno-pin-sync:
     permissions:
       contents: write
-    uses: stSoftwareAU/NEAT-AI-core/.github/workflows/deno-pin-sync.yml@025b38bf8c62940faed6741cd501ae53e5584928 # NEAT-AI-core#1084
+    uses: stSoftwareAU/NEAT-AI-core/.github/workflows/deno-pin-sync.yml@025b38bf8c62940faed6741cd501ae53e5584928 # v0.47.19
     # Only the push credentials the reusable workflow declares, never every
     # repository secret (Semgrep secrets-inherit).
     secrets:
