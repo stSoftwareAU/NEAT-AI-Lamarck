@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Removed the unused TypeScript fixture placeholder and Deno tooling (Issue #362).
   Backprop goldens are still regenerated and checked by the Rust parity tests;
-  CI Required Checks now aggregates the five remaining gating jobs.
+  CI Required Checks now aggregates the five remaining gating jobs, and CodeQL
+  no longer analyses `javascript-typescript`, which has no source left.
 
 ### Security
 
