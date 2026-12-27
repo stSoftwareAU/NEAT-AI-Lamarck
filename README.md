@@ -877,8 +877,6 @@ Parity fixtures live under `lamarck/tests/fixtures/backprop/` (tolerances about
 LAMARCK_REGEN_BACKPROP_FIXTURES=1 cargo test -p neat_ai_lamarck --test backprop_parity
 ```
 
-Optional Deno helper (sibling `../NEAT-AI`): `scripts/generate_backprop_parity_fixtures.ts`.
-
 ### Phase 4 — candidate generation
 
 Every candidate is a descendant of the current incumbent carrying a small,
@@ -2277,11 +2275,10 @@ through this repository's own PR — see
 ### Prerequisites
 
 - **Rust** — pinned in [`rust-toolchain.toml`](./rust-toolchain.toml)
+- **Python 3 with PyYAML** — parses CI workflows for the gating validator
 - **shellcheck** — lints bash scripts
 - **cargo-deny** — `cargo install cargo-deny --locked`
 - **codespell** — `pip install --user codespell`
-- **Deno** — type-checks the repository's TypeScript helper scripts
-  (`curl -fsSL https://deno.land/install.sh | sh`)
 
 ### Cargo profiles (Issue #153)
 
@@ -2396,13 +2393,6 @@ the copied `family-pins.sh` must keep: a non-family or commented-out
 declaration is left byte-for-byte alone, and a pin it cannot rewrite fails loud
 instead of reading as "already current".
 
-The family **Deno pin** has the same shape (NEAT-AI-core#1059): `.deno-version`
-and its checker `scripts/check-deno-pin.sh` are byte-for-byte copies of
-NEAT-AI-core's. `quality.sh` runs the checker; its behaviour tests live in
-core. A Deno upgrade is one change in core, never an edit here. On every PR,
-`.github/workflows/deno-pin-sync.yml` calls core's reusable workflow, which
-refreshes both copies from core `Develop` and runs the checker.
-
 > **Note** — `lamarck/Cargo.toml` deliberately carries no `[[bin]]` table.
 > Cargo already auto-discovers `src/main.rs` as a bin target named after the
 > package, so the table would restate the default. The canonical script reads
@@ -2420,9 +2410,8 @@ above installed:
 ```
 
 It runs shellcheck, the `runlib.sh` install and `family-pins.sh` pin-rewrite
-contract tests, the TypeScript
-validity gate, the auto-format, version-increment and family-sync workflow
-validators, the workflow install-pin and container pin gates, the Dependabot
+contract tests, the CI gating validator and aggregator tests, the auto-format,
+version-increment and family-sync workflow validators, the workflow install-pin and container pin gates, the Dependabot
 advisory-channel gate, codespell, cargo-deny, fmt `--check`, clippy with
 warnings denied, the tests, and rustdoc.
 
@@ -2432,26 +2421,6 @@ actionlint, SBOM, shellcheck, and codespell. Advisories published between those
 runs arrive through the
 [Dependabot advisory channel](#dependabot-advisory-channel-issue-215). Branch
 protection should require the aggregator check **CI Required Checks**.
-
-### TypeScript validity gate (Issue #167)
-
-The repository is Rust-first, but it carries TypeScript helper scripts (for
-example [`scripts/generate_backprop_parity_fixtures.ts`](./scripts/generate_backprop_parity_fixtures.ts)).
-`scripts/typescript-check.sh` type-checks every `.ts` source with `deno check`
-so a syntax or type error cannot land on `Develop` unnoticed — basic validity
-only, not style or lint. It skips `target/`, `node_modules/` and `.git/`, and
-fails loudly when Deno is missing rather than reporting a vacuous pass.
-
-```bash
-./scripts/typescript-check.sh                 # repository root
-./scripts/typescript-check.sh --root <dir>    # a different directory
-```
-
-Exit codes: `0` valid (or nothing to check), `1` a source failed `deno check`
-or Deno is not installed, `2` invalid invocation. The gate runs locally from
-`./quality.sh` and in CI as the **TypeScript Validity** job, which is part of
-the **CI Required Checks** aggregator. `scripts/test-typescript-check.sh`
-exercises the gate itself against throwaway fixtures.
 
 ### Workflow install-pin gate (Issue #169)
 

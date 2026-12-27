@@ -4,8 +4,6 @@
 //! ```text
 //! LAMARCK_REGEN_BACKPROP_FIXTURES=1 cargo test -p neat_ai_lamarck --test backprop_parity
 //! ```
-//! Optional Deno regenerator against sibling NEAT-AI:
-//! `deno run -A scripts/generate_backprop_parity_fixtures.ts`
 
 use neat_ai_lamarck::{
     BackpropConfig, accumulate_creature_learning, apply_learnings,
