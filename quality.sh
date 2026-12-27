@@ -45,12 +45,6 @@ echo "Checking the canonical scripts/runlib.sh contract (Issues #236, #234)..."
 echo "Checking the canonical scripts/family-pins.sh contract (Issue #235)..."
 ./scripts/test-family-pins.sh
 
-echo "WHAT: TypeScript validity gate behaviour (Issue #167)..."
-./scripts/test-typescript-check.sh
-
-echo "Type-checking TypeScript sources (Issue #167)..."
-./scripts/typescript-check.sh
-
 echo "WHAT: auto-format workflow validator behaviour (Issue #168)..."
 ./scripts/test-check-auto-format-workflow.sh
 
@@ -84,14 +78,15 @@ echo "WHAT: workflow install pin gate behaviour (Issue #169)..."
 echo "Refusing floating package installs in workflow run: blocks (Issue #169)..."
 ./scripts/check-workflow-npm-pins.sh
 
-echo "Requiring setup-deno to install the family Deno pin (NEAT-AI-core#1059)..."
-./scripts/check-deno-pin.sh
-
 echo "WHAT: workflow container pin gate behaviour (Issue #212)..."
 ./scripts/test-check-workflow-container-pins.sh
 
 echo "Requiring tag+digest pins on workflow container images (Issue #212)..."
 ./scripts/check-workflow-container-pins.sh
+
+echo "Checking CI gating jobs and aggregator behaviour..."
+python3 scripts/check-ci-gating.py
+python3 scripts/test-ci-gating.py
 
 echo "WHAT: cargo-quality trigger overlap gate behaviour (Issue #213)..."
 ./scripts/test-check-cargo-quality-overlap.sh

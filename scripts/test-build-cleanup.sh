@@ -44,6 +44,9 @@ for outcome in success failure shared; do
   for script in "$ROOT"/scripts/*.sh; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/$(basename "$script")"
   done
+  for script in check-ci-gating.py test-ci-gating.py; do
+    printf '# Independent CI gate stub for the build lifecycle fixture.\n' > "$repo/scripts/$script"
+  done
   if [ -f "$ROOT/scripts/cargo-build-cleanup.sh" ]; then
     cp "$ROOT/scripts/cargo-build-cleanup.sh" "$repo/scripts/"
   fi

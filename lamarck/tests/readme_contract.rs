@@ -34,7 +34,7 @@ const FOREIGN_FLAGS: &[&str] = &[
     "--bin",
     "--user",
     "--workspace",
-    // helper scripts under scripts/ (spell-check.sh, typescript-check.sh,
+    // helper scripts under scripts/ (spell-check.sh,
     // check-workflow-npm-pins.sh, bump-lamarck-version.sh,
     // check-dependabot-config.sh)
     "--root",

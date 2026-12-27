@@ -1,8 +1,10 @@
 # CodeQL code scanning, advanced setup (stSoftwareAU/VibeCoder#2716).
 #
 # Replaces default setup so .github/codeql/codeql-config.yml can exclude the
-# three rules that misfire on neural-network code. The languages match what
-# default setup detected; none of them needs a build.
+# three rules that misfire on neural-network code. No language here needs a
+# build. javascript-typescript is left out because the repository has no
+# JavaScript or TypeScript, and CodeQL fails a language with no source
+# (Issue #362). Add it back together with the first such file.
 name: CodeQL
 
 on:
@@ -36,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, javascript-typescript, rust]
+        language: [actions, rust]
     steps:
       - name: Checkout code
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
