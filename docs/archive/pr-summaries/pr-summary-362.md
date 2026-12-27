@@ -21,8 +21,11 @@ Closes #362
   failed, cancelled and empty results block merging.
 - Leave NEAT-AI-core unchanged. Remove the obsolete pin exception from this
   repository's ignore file along with the pin itself.
-- The executor explicitly prohibited delegation. No independent reviewer agents
-  ran; the criteria below report local evidence without review provenance markers.
+- Separate independent Spec and Standards reviewers assessed the branch diff
+  against Develop (`831efd3fcc7a7492f5b275f55bb74088807c2b4b`). The Spec
+  reviewer received only the diff and issue body. The Standards reviewer received
+  the diff; `CODING-STANDARDS.md` is absent from both this repository and its
+  base tree, so repository-specific standards could not be assessed.
 
 ### Undiscoverable Facts
 
@@ -59,17 +62,53 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **met** — `cargo test` still makes and checks the fixtures. — evidence:
-  `lamarck/tests/backprop_parity.rs`, regeneration and normal runs both passed.
-- **met** — `git grep -iw deno` finds only history. — evidence: remaining hits
-  are in CHANGELOG.md and archived PR summaries; no active tooling references.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — `cargo test` still makes and checks the fixtures. — evidence:
+  README retains `LAMARCK_REGEN_BACKPROP_FIXTURES=1 cargo test -p neat_ai_lamarck --test backprop_parity`;
+  the only parity-harness change removes obsolete helper documentation. The
+  archived PR summary reports four passing regeneration tests and four passing
+  comparison tests with unchanged goldens. — reviewer: partial — reason: those
+  execution results are reported evidence; this diff-only review cannot
+  independently verify them.
+- **partial** — `git grep -iw deno` finds only history. — evidence: the diff
+  deletes all named tooling and removes active references from CI, `quality.sh`,
+  README, `.gitignore` and parity-test documentation. Added mentions occur in
+  CHANGELOG and the archived PR summary. — reviewer: partial — reason: the diff
+  cannot establish whether unchanged files contain additional matches; the
+  summary reports a successful repository sweep, which was not independently
+  verified by the reviewer.
+- **met** — Delete the specified script, validity gate and test, pin checker,
+  version file, sync workflow and CI/local Deno steps. — evidence: all requested
+  file deletions and caller removals appear in the diff, including removal from
+  the CI aggregator's dependencies, environment mappings and result checks.
+  — reviewer: met
+- **met** — Keep the Rust fixture-generation command in README and leave
+  NEAT-AI-core alone. — evidence: the regeneration command remains in README
+  context; no NEAT-AI-core modifications appear in the supplied diff.
+  — reviewer: met
+- **unrequested** — Add `scripts/check-ci-gating.py`, `scripts/test-ci-gating.py`
+  and their CI/local invocations, plus supporting fixture stubs and prerequisite
+  documentation. — evidence: these new files and integrations validate five
+  remaining jobs and exercise aggregator result handling. — reviewer: unrequested
+  — reason: issue #362 requests removing obsolete tooling; a new persistent CI
+  validator is additional scope, although it supports the aggregator adjustment.
+  Its reported passing tests were not independently rerun.
 
 ## Standards Review
 
-Independent review was not run because this executor was instructed not to
-delegate. Local checks confirmed scoped deletions, retained Rust coverage,
-unchanged aggregator result semantics and no staged credentials. No independent
-review verdict is claimed.
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — Reviewed added and changed lines in `git diff origin/Develop...HEAD`
+  for identifiable standards breaches; none found.
+- **clean** — New Python scripts use descriptive names and module/function
+  docstrings; workflow and local quality-gate additions invoke the same validator
+  and tests.
+- **clean** — Documentation and comments remove references to the deleted
+  TypeScript/Deno tooling and document the Python/PyYAML prerequisite.
+- **Not assessable** — `CODING-STANDARDS.md` is unavailable in both the repository
+  and base tree, so repository-specific standards compliance could not be
+  assessed. No substitute standards were assumed.
 
 ## Test Plan
 
@@ -106,5 +145,7 @@ review verdict is claimed.
 ## Merge verification
 
 Remote CI and independent code review remain pending. No push was assigned to
-this executor. Skipped: independent reviewer agents and existing ignored tests;
-remaining risk: remote CI has not run on this branch.
+this executor. Separate independent Spec and Standards reviews are recorded
+above; the Spec verdicts retain their diff-only evidence limits and the
+Standards review records the unavailable standards file. Existing ignored tests
+remain skipped; remote CI has not run on this branch.
