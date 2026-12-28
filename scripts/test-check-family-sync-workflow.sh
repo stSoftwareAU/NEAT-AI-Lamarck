@@ -152,15 +152,15 @@ assert_exit "push job loses its guard → fail" 1 "$CHECK" "$PUSH_UNGUARDED"
 
 # A workflow that never pushes cannot sync anything.
 NO_PUSH="$TMP_DIR/no-push.yml"
-grep -v 'uses: ./.github/actions/bot-push' "$WORKFLOW" >"$NO_PUSH"
+grep -v 'uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@' "$WORKFLOW" >"$NO_PUSH"
 assert_exit "nothing pushes to origin → fail" 1 "$CHECK" "$NO_PUSH"
 
-# Rule 12 — the push goes through the shared bot-push action (Issue #252),
+# Rule 12 — the push goes through the shared bot-push action (core#1105),
 # which rebases and owns the auth chain. A hand-rolled push that skips it —
 # guarded, so rule 11 alone would pass — must still fail.
 HAND_ROLLED="$TMP_DIR/hand-rolled-push.yml"
 awk '
-  /^        uses: \.\/\.github\/actions\/bot-push$/ {
+  /^        uses: stSoftwareAU\/NEAT-AI-core\/\.github\/actions\/bot-push@/ {
     print "        run: |"
     print "          set -euo pipefail"
     print "          /usr/bin/git push origin \"HEAD:$PR_HEAD_REF\""

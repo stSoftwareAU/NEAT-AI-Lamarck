@@ -1,8 +1,10 @@
 //! Focus-neuron selection and incumbent-specific streaming statistics.
 
 use crate::backprop::{BackpropConfig, LearningSignal};
-use crate::learning::squash_derivative;
-use neat_core::{CompiledNetwork, CreatureExport, TrainingDataConfig};
+use crate::learning::focus_slope;
+use neat_core::{
+    CompiledNetwork, CreatureExport, SquashType, TrainingDataConfig, parse_squash_name,
+};
 use rand::{Rng, RngExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -635,10 +637,11 @@ pub struct FocusNeuronStats {
     /// Mean absolute error when the focus is an output neuron.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_abs_error: Option<f64>,
-    /// Mean squash-aware residual `mean((target-post) * derivative(post))`.
+    /// Mean squash-aware residual `mean((target-post) * slope(pre))`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_adjusted_error: Option<f64>,
-    /// Mean squash derivative over the scan (0 ⇒ saturated / flat).
+    /// Mean squash slope over the scan (0 ⇒ saturated / flat, negative ⇒ the
+    /// output falls as the input rises).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_derivative: Option<f64>,
     /// Mean backprop bias blame (`total_adjusted_bias / count`) for the focus.
@@ -674,6 +677,7 @@ pub fn neuron_index(creature: &CreatureExport, uuid: &str) -> Option<usize> {
 pub(crate) struct FocusStatsScan {
     focus_uuid: String,
     squash: Option<String>,
+    squash_type: SquashType,
     incoming_count: usize,
     output_index: Option<usize>,
     relative_idx: usize,
@@ -729,10 +733,17 @@ impl FocusStatsScan {
             None
         };
 
+        let squash_type = neuron
+            .squash
+            .as_deref()
+            .map_or(Ok(SquashType::Identity), parse_squash_name)
+            .map_err(|e| format!("focus neuron {focus_uuid}: {e}"))?;
+
         let num_non_inputs = network.num_neurons().saturating_sub(creature.input);
         Ok(Self {
             focus_uuid: focus_uuid.to_string(),
             squash: neuron.squash.clone(),
+            squash_type,
             incoming_count,
             output_index,
             relative_idx,
@@ -784,7 +795,10 @@ impl FocusStatsScan {
         {
             let target = f64::from(targets[out_i]);
             let err = target - post;
-            let deriv = squash_derivative(self.squash.as_deref(), post);
+            let deriv = focus_slope(
+                self.squash_type,
+                traced[self.pre_offset + self.relative_idx],
+            );
             self.err_sum += err;
             self.abs_err_sum += err.abs();
             self.adj_err_sum += err * deriv;
@@ -1565,6 +1579,23 @@ mod tests {
         assert!((a.mean_error.unwrap()).abs() < 1e-9);
         assert!((a.mean_abs_error.unwrap() - 0.5).abs() < 1e-9);
         assert!(a.mean_derivative.unwrap() > 0.99);
+    }
+
+    #[test]
+    fn a_falling_squash_flips_the_sign_of_the_adjusted_error() {
+        let dir = tempdir().unwrap();
+        // COMPLEMENT output: pred = 1 - input = 0.5; target 0.9 → residual 0.4.
+        // Raising the prediction means lowering the bias, so the adjusted
+        // residual has to be negative.
+        write_records(dir.path(), &[(0.5, 0.9)]);
+        let creature =
+            parse_creature_json(&DIRECT.replace("\"IDENTITY\"", "\"COMPLEMENT\"")).unwrap();
+        let mut network = compile_creature(&creature).unwrap();
+        let stats =
+            collect_focus_stats(&creature, &mut network, dir.path(), "output-0", None).unwrap();
+        assert!((stats.mean_error.unwrap() - 0.4).abs() < 1e-6);
+        assert!((stats.mean_adjusted_error.unwrap() + 0.4).abs() < 1e-6);
+        assert_eq!(stats.mean_derivative, Some(-1.0));
     }
 
     #[test]

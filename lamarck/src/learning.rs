@@ -7,44 +7,21 @@
 
 use crate::backprop::{BackpropConfig, LearningSignal};
 use crate::propagate_layout::accumulate_creature_learning;
-use neat_core::{CompiledNetwork, CreatureExport};
+use neat_core::{CompiledNetwork, CreatureExport, SquashType, apply_derivative};
 use rand::Rng;
 use std::path::Path;
 
-/// Squash derivative at a post-activation value (heuristic, used by focus stats).
-pub fn squash_derivative(squash: Option<&str>, post: f64) -> f64 {
-    match squash {
-        Some("IDENTITY") => 1.0,
-        Some("HARD_TANH") | Some("CLIPPED") => {
-            if post.abs() < 1.0 - 1e-6 {
-                1.0
-            } else {
-                0.0
-            }
-        }
-        Some("TANH") | Some("BIPOLAR_SIGMOID") => (1.0 - post * post).max(0.0),
-        Some("LOGISTIC") | Some("SIGMOID") => (post * (1.0 - post)).max(0.0),
-        Some("RELU") => {
-            if post > 0.0 {
-                1.0
-            } else {
-                0.0
-            }
-        }
-        Some("LEAKY_RELU") => {
-            if post > 0.0 {
-                1.0
-            } else {
-                0.01
-            }
-        }
-        _ => {
-            if post.abs() < 0.99 {
-                1.0
-            } else {
-                0.0
-            }
-        }
+/// Slope of a focus neuron's squash at its pre-activation value, from neat-core.
+///
+/// The sign matters: on a squash that falls as its input rises, a bias has to
+/// move **against** the residual to shrink it. Core reports 0 for an aggregate
+/// (`MINIMUM`, `MAXIMUM`, `IF`) because it has no slope of its own; its bias is
+/// added to the result, so the residual passes through unchanged here.
+pub fn focus_slope(squash: SquashType, pre: f32) -> f64 {
+    if squash.is_aggregate() {
+        1.0
+    } else {
+        f64::from(apply_derivative(squash, pre))
     }
 }
 
@@ -118,8 +95,21 @@ mod tests {
     }
 
     #[test]
-    fn hard_tanh_saturated_derivative_is_zero() {
-        assert_eq!(squash_derivative(Some("HARD_TANH"), 1.0), 0.0);
-        assert_eq!(squash_derivative(Some("HARD_TANH"), 0.0), 1.0);
+    fn focus_slope_is_flat_where_hard_tanh_clips() {
+        assert_eq!(focus_slope(SquashType::HardTanh, 1.0), 0.0);
+        assert_eq!(focus_slope(SquashType::HardTanh, 0.0), 1.0);
+    }
+
+    #[test]
+    fn focus_slope_keeps_the_sign_of_a_falling_squash() {
+        assert_eq!(focus_slope(SquashType::Complement, 0.3), -1.0);
+        assert!(focus_slope(SquashType::Cosine, 1.0) < 0.0);
+    }
+
+    #[test]
+    fn focus_slope_passes_an_aggregate_residual_through() {
+        for squash in [SquashType::Minimum, SquashType::Maximum, SquashType::If] {
+            assert_eq!(focus_slope(squash, 0.3), 1.0);
+        }
     }
 }

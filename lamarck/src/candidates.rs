@@ -1235,14 +1235,14 @@ fn build_mean_error_bias(
     let backprop = ctx.backprop;
     let mean_adj = focus_stats.mean_adjusted_error.or(focus_stats.mean_error)?;
     let mean_deriv = focus_stats.mean_derivative.unwrap_or(1.0);
-    if mean_deriv <= 1e-6 {
+    if mean_deriv.abs() <= 1e-6 {
         return None;
     }
     let mut creature = ctx.incumbent.clone();
     let neuron_pos = creature.neurons.iter().position(|n| n.uuid == focus_uuid)?;
     let old_bias = creature.neurons[neuron_pos].bias;
     let step = mean_adj * fraction;
-    if step.abs() < backprop.plank_constant {
+    if !step.is_finite() || step.abs() < backprop.plank_constant {
         return None;
     }
     let new_bias = (old_bias + step).clamp(-backprop.limit_bias_scale, backprop.limit_bias_scale);
@@ -1290,7 +1290,7 @@ fn build_stats_skew_bias(ctx: &CandidateGenContext<'_>) -> Option<Candidate> {
         return None;
     }
     let mean_deriv = ctx.focus_stats.mean_derivative.unwrap_or(1.0);
-    if mean_deriv <= 1e-6 {
+    if mean_deriv.abs() <= 1e-6 {
         return None;
     }
     let excess_kurtosis = if target.excess_kurtosis.is_finite() {
