@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Lamarck uses `NEAT-AI-core`'s corpus identity**
+  (stSoftwareAU/NEAT-AI-core#1107) instead of its own formula, so the family's
+  tools agree on "same corpus". **Saved observation statistics are rebuilt
+  once**, because their stored identity no longer matches.
 - **The benchmark scripts run from a clean clone (Issue #363).** The
   failed-cache, follow-up, screen-threshold, strategy-allocation and
   strategy-priors scripts now default to a small made-up creature and corpus,

@@ -564,7 +564,7 @@ fn error_results_match_the_pre_change_implementation() {
             assert_eq!(
                 text,
                 format!(
-                    "File {} has size 74 bytes which is not a multiple of record size 24",
+                    "'{}' is 74 bytes, not a multiple of the 24-byte record size",
                     dir.path().join("0.bin").display()
                 )
             );
