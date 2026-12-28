@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `COSINE`, the negative side of `SQUARE`), where they used to move the wrong
   way. `meanDerivative` in the journal can now be negative. The `neat-core` and
   `neat-cli` pins move to v0.50.0.
+- **The Semgrep check now runs NEAT-AI-core's shared scan (NEAT-AI-core#1106).**
+  Semgrep moves from 1.86.0 to the family's 1.175.0, and the scan covers the
+  whole repository. Later versions arrive as Dependabot bumps of the action.
 - **The learning layout, learning signals, `%g` formatting, cancel signals and
   run log now come from NEAT-AI-core (NEAT-AI-core#1104).** Lamarck's own copies
   are deleted, so a fix in core reaches it. `scripts/spell-check.sh`,
