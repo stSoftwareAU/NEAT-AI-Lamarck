@@ -1,4 +1,4 @@
-# CodeQL code scanning, advanced setup (stSoftwareAU/VibeCoder#2716).
+# CodeQL code scanning, advanced setup.
 #
 # Replaces default setup so .github/codeql/codeql-config.yml can exclude the
 # three rules that misfire on neural-network code. No language here needs a

@@ -287,10 +287,10 @@ inventoried in
 Streaming statistics, the 45-minute budget and cheap candidate proposals exist
 so a run stays viable at whatever scale it is handed.
 
-**Historical example, October 2025.** The GRQ champion
-(`../GRQ-cluster/network.json`) then measured about `2511` inputs, `1` output,
-`~1590` hidden neurons, `~21k` synapses, `forwardOnly: true`, and the measured
-economics throughout this README were taken at that shape. It is dated evidence
+**Historical example, October 2025.** The production champion
+then measured about `2511` inputs, `1` output, `~1590` hidden neurons, `~21k`
+synapses, `forwardOnly: true`, and the measured economics throughout this
+README were taken at that shape. It is dated evidence
 of one creature, not the current target — the same champion has since been
 observed near `7363` neurons and `49k` synapses. Cite it as a benchmark, never
 as a size the code may assume.
@@ -306,7 +306,7 @@ A production-shaped invocation:
 
 ```bash
 neat_ai_lamarck \
-  ../GRQ-cluster/network.json \
+  creature.json \
   .lamarck/train-data \
   --scorer ../NEAT-AI-scorer/target/release/rust_scorer \
   --output-dir .lamarck \
@@ -2282,8 +2282,7 @@ through this repository's own PR — see
 
 ### Cargo profiles (Issue #153)
 
-Dev and release optimise for opposite goals (fleet guidance from
-[VibeCoding#4159](https://github.com/stSoftwareAU/VibeCoding/issues/4159)):
+Dev and release optimise for opposite goals:
 
 | Profile | Goal | Settings |
 | ------- | ---- | -------- |

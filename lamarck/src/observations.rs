@@ -5,10 +5,11 @@
 
 use crate::log::{self, Spinner};
 use crate::observation_correlations::CorrelationSums;
+use neat_core::corpus::corpus_info;
 use neat_core::{TrainingDataConfig, TrainingDataIterator, find_bin_files};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -411,47 +412,16 @@ impl OnlineMoment {
     }
 }
 
-/// Compute a deterministic corpus identity from `.bin` file metadata + content mix.
+/// neat-core's corpus identity, shared by the family's tools
+/// (NEAT-AI-core#1107). Statistics saved under the identity Lamarck used before
+/// no longer match and are rebuilt once.
 pub fn corpus_identity(
     dir: &Path,
     config: &TrainingDataConfig,
 ) -> Result<String, ObservationsError> {
-    let files = find_bin_files(dir).map_err(|e| ObservationsError::Training(e.to_string()))?;
-    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
-    let mix = |state: &mut u64, v: u64| {
-        *state ^= v;
-        *state = state.wrapping_mul(0x100_0000_01b3);
-    };
-    mix(&mut state, config.num_inputs as u64);
-    mix(&mut state, config.num_outputs as u64);
-    for path in &files {
-        let meta = fs::metadata(path)?;
-        mix(&mut state, meta.len());
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .as_bytes();
-        for b in name {
-            mix(&mut state, u64::from(*b));
-        }
-        // Mix a small content sample from head/tail for stronger identity.
-        let mut file = fs::File::open(path)?;
-        let mut buf = [0u8; 64];
-        let n = file.read(&mut buf)?;
-        for b in &buf[..n] {
-            mix(&mut state, u64::from(*b));
-        }
-        if meta.len() > 64 {
-            use std::io::Seek;
-            file.seek(std::io::SeekFrom::End(-64))?;
-            let n = file.read(&mut buf)?;
-            for b in &buf[..n] {
-                mix(&mut state, u64::from(*b));
-            }
-        }
-    }
-    Ok(format!("{state:016x}"))
+    corpus_info(dir, config)
+        .map(|info| info.identity)
+        .map_err(ObservationsError::Training)
 }
 
 /// Path to the statistics file inside a training-data directory for `mode`.
@@ -848,6 +818,23 @@ mod tests {
         write_bin(dir.path(), "0.bin", &[9.0, 0.0, 0.0]);
         let second = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false).unwrap();
         assert_ne!(first.corpus_identity, second.corpus_identity);
+    }
+
+    /// Statistics saved before NEAT-AI-core#1107 carry Lamarck's old identity.
+    #[test]
+    fn statistics_saved_under_an_old_identity_are_rebuilt() {
+        let dir = tempdir().unwrap();
+        write_bin(dir.path(), "0.bin", &[1.0, 0.0, 0.0]);
+        let config = TrainingDataConfig::new(2, 1);
+        let mut old = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false).unwrap();
+        let identity = std::mem::replace(&mut old.corpus_identity, "0123456789abcdef".into());
+        let path = statistics_path(dir.path(), StatsMode::Full);
+        fs::write(&path, serde_json::to_string(&old).unwrap()).unwrap();
+        let rebuilt = ensure_statistics(dir.path(), &config, StatsMode::Full, None, false).unwrap();
+        assert_eq!(rebuilt.corpus_identity, identity);
+        assert_eq!(load_statistics(&path).unwrap().corpus_identity, identity);
+        let core = corpus_info(dir.path(), &config).unwrap();
+        assert_eq!(identity, core.identity);
     }
 
     #[test]

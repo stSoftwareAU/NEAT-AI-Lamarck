@@ -148,7 +148,7 @@ reads misbehave. It is an escape hatch, not configuration.
 | Item | Value |
 |------|-------|
 | Host | 10-core Apple M4, 24 GiB RAM, macOS |
-| Creature | GRQ champion `../GRQ-cluster/network.json` — 2 511 inputs, 1 output, 1 613 neurons, 22 104 synapses |
+| Creature | production champion, not public — 2 511 inputs, 1 output, 1 613 neurons, 22 104 synapses |
 | Corpus | `/Users/sloth/GRQ/.trainData-binary_116` — 520 `*.bin`, 21.17 GiB, 10 048 B/record |
 | Scorer | `NEAT-AI-scorer@issue-lamarck-123-sampled-read`, release build, CPU directory mode |
 | **`loadBefore` / `loadAfter`** | **before: 20.61 → 28.89. after: 27.58 → 36.65. interleaved: 33.9–35.3 throughout** |
@@ -177,10 +177,10 @@ reads misbehave. It is an escape hatch, not configuration.
 ```bash
 # Before (old reader) and after (sampled reader), same binary:
 NEAT_SCORER_SAMPLED_READ=off SIZES=0,1,29 RATES=0.05 REPEATS=3 \
-  scripts/measure-scorer-call-cost.sh ../GRQ-cluster/network.json \
+  scripts/measure-scorer-call-cost.sh <creature.json> \
   <corpus> ../NEAT-AI-scorer/target/release/rust_scorer docs/evidence/scorer-fixed-cost/before
 SIZES=0,1,29 RATES=0.05 REPEATS=3 \
-  scripts/measure-scorer-call-cost.sh ../GRQ-cluster/network.json \
+  scripts/measure-scorer-call-cost.sh <creature.json> \
   <corpus> ../NEAT-AI-scorer/target/release/rust_scorer docs/evidence/scorer-fixed-cost/after
 ```
 
