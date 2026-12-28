@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Core upgrades change learning signals and proposed candidates.** Moving the
+  `neat-core` and `neat-cli` pins from v0.49.2 through v0.50.5 (now v0.50.6)
+  brings Mish's true slope (NEAT-AI-core#1110). LogSigmoid inputs between about
+  -88.73 and -709 now have slope 1 instead of NaN (NEAT-AI-core#1122).
+  Creatures using these neurons can therefore produce different learning
+  signals and proposed candidates when comparing runs across these upgrades.
+
 - **Focus statistics take each squash's slope from NEAT-AI-core**
   (NEAT-AI-core#1103) instead of a table of nine names that gave every other
   squash a slope of 1. **Bias proposals change for most squashes**: they now
