@@ -114,11 +114,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Commit and push through the shared bot-push action (Issue #252): the
+      # Commit and push through NEAT-AI-core's bot-push action (core#1105): the
       # App token -> ACTIONS_PUSH -> GITHUB_TOKEN chain and the push hardening
-      # live there, once, for every bot job. No repository script runs in it.
+      # live there, once, for the whole family. No repository script runs in it.
       - name: Commit and push rustfmt / lock sync fixes
-        uses: ./.github/actions/bot-push
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: ${{ needs.auto-format.outputs.commit_message }}
