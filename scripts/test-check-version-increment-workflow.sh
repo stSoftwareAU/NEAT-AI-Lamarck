@@ -82,10 +82,10 @@ SRC_ONLY="$TMP_DIR/src-only.yml"
 sed 's|lamarck/src lamarck/Cargo.toml Cargo.lock;|lamarck/src;|' "$WORKFLOW" >"$SRC_ONLY"
 assert_exit "bump that ignores Cargo.lock → fail" 1 "$CHECK" "$SRC_ONLY"
 
-# The push goes through the shared bot-push action (Issue #252); a workflow
+# The push goes through the shared bot-push action (core#1105); a workflow
 # that swaps it for a hand-rolled push must fail.
 HAND_ROLLED="$TMP_DIR/hand-rolled-push.yml"
-sed -E 's|uses: \./\.github/actions/bot-push|uses: ./.github/actions/my-own-push|' "$WORKFLOW" >"$HAND_ROLLED"
+sed -E 's|uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@.*|uses: ./.github/actions/my-own-push|' "$WORKFLOW" >"$HAND_ROLLED"
 assert_exit "push not through the bot-push action → fail" 1 "$CHECK" "$HAND_ROLLED"
 
 # Unreadable path is an error, not a pass.

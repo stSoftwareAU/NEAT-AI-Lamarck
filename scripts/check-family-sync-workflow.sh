@@ -22,10 +22,10 @@
 #       in sync.
 #   10. Compare byte-for-byte (`cmp`) rather than by mtime or by grep.
 #   11. Gate commit/push behind a change-detection output (idempotent).
-#   12. Push through the shared `./.github/actions/bot-push` action (Issue
-#       #252), which rebases before pushing and owns the App token ->
-#       ACTIONS_PUSH -> GITHUB_TOKEN chain. `check-bot-push-action.sh`
-#       validates the action and that this caller passes it the secrets.
+#   12. Push through NEAT-AI-core's `bot-push` action (NEAT-AI-core#1105),
+#       which rebases before pushing and owns the App token -> ACTIONS_PUSH ->
+#       GITHUB_TOKEN chain. `check-bot-push-callers.sh` validates that this
+#       caller passes it the secrets.
 #   13. Use strict bash (`set -euo pipefail`).
 #   14. Run `scripts/family-pins.sh`, so the neat-core pin moves to core's
 #       latest release before the push.
@@ -219,7 +219,7 @@ pushing_step_is_guarded() {
     !in_step { next }
     /^[[:space:]]*if:[[:space:]]*.*steps\.[A-Za-z0-9_-]+\.outputs\./ { has_guard = 1 }
     /git[^|]*push[[:space:]]+origin|[[:space:]]push[[:space:]]+origin/ { has_push = 1 }
-    /uses:[[:space:]]*"?\.\/\.github\/actions\/bot-push"?[[:space:]]*$/ { has_push = 1 }
+    /uses:[[:space:]]*"?stSoftwareAU\/NEAT-AI-core\/\.github\/actions\/bot-push@/ { has_push = 1 }
     END {
       if (in_step && has_push) { print (has_guard ? "guarded" : "unguarded") }
     }
@@ -236,11 +236,11 @@ else
 fi
 
 # 12. The push goes through the shared action, which rebases first and owns
-# the auth chain — a hand-rolled push here is the copy Issue #252 removed.
-if has '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*"?\./\.github/actions/bot-push"?[[:space:]]*$'; then
-  ok "pushes through ./.github/actions/bot-push (rebase + App -> ACTIONS_PUSH -> GITHUB_TOKEN)"
+# the auth chain — a hand-rolled push here would be a second copy.
+if has '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*"?stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@[0-9a-f]{40}([[:space:]"]|$)'; then
+  ok "pushes through NEAT-AI-core's bot-push (rebase + App -> ACTIONS_PUSH -> GITHUB_TOKEN)"
 else
-  fail "the push does not go through ./.github/actions/bot-push — a hand-rolled push drifts from the shared rebase and auth chain"
+  fail "the push does not go through NEAT-AI-core's bot-push at a pinned commit — a hand-rolled push drifts from the shared rebase and auth chain"
 fi
 
 # 13. Strict bash.
