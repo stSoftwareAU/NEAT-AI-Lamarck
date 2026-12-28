@@ -8,13 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Learning signals change for creatures with Mish neurons, and for some with
-  LogSigmoid neurons.** The `neat-core` and `neat-cli` pins have moved from
-  v0.49.2 to v0.50, which corrects two slopes. Mish now has its true slope
-  (NEAT-AI-core#1110), and LogSigmoid has a slope of 1 instead of NaN for inputs
-  below about -88.73 (NEAT-AI-core#1122). The errors passed back through those
-  neurons differ from earlier versions, and so can the candidates Lamarck
-  proposes.
+- **Focus statistics take each squash's slope from NEAT-AI-core**
+  (NEAT-AI-core#1103) instead of a table of nine names that gave every other
+  squash a slope of 1. **Bias proposals change for most squashes**: they now
+  move the right way on a squash that falls as its input rises (`COMPLEMENT`,
+  `COSINE`, the negative side of `SQUARE`), where they used to move the wrong
+  way. `meanDerivative` in the journal can now be negative. The `neat-core` and
+  `neat-cli` pins move to v0.50.0.
 - **Bot commits go through NEAT-AI-core's shared `bot-push` action
   (NEAT-AI-core#1105).** Lamarck's own `.github/actions/bot-push` is removed.
   `scripts/check-bot-push-callers.sh` replaces `check-bot-push-action.sh` and
