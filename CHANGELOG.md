@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Focus statistics take each squash's slope from NEAT-AI-core**
+  (NEAT-AI-core#1103) instead of a table of nine names that gave every other
+  squash a slope of 1. **Bias proposals change for most squashes**: they now
+  move the right way on a squash that falls as its input rises (`COMPLEMENT`,
+  `COSINE`, the negative side of `SQUARE`), where they used to move the wrong
+  way. `meanDerivative` in the journal can now be negative. The `neat-core` and
+  `neat-cli` pins move to v0.50.0.
 - **The learning layout, learning signals, `%g` formatting, cancel signals and
   run log now come from NEAT-AI-core (NEAT-AI-core#1104).** Lamarck's own copies
   are deleted, so a fix in core reaches it. `scripts/spell-check.sh`,
