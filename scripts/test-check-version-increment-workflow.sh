@@ -73,8 +73,14 @@ assert_exit "base ref hardcoded to origin/Develop → fail" 1 "$CHECK" "$HARDCOD
 
 # Existing rules still bite — the validator is not milestone-only.
 NO_BUMP="$TMP_DIR/no-bump.yml"
-grep -v 'bump-lamarck-version.sh' "$WORKFLOW" >"$NO_BUMP"
-assert_exit "missing bump-lamarck-version.sh → fail" 1 "$CHECK" "$NO_BUMP"
+grep -v 'auto-version.sh --base-ref' "$WORKFLOW" >"$NO_BUMP"
+assert_exit "missing auto-version.sh call → fail" 1 "$CHECK" "$NO_BUMP"
+
+# A family pin moves the lockfile and the manifest only, so a bump that watches
+# just the sources would leave the version alone (Issue #235).
+SRC_ONLY="$TMP_DIR/src-only.yml"
+sed 's|lamarck/src lamarck/Cargo.toml Cargo.lock;|lamarck/src;|' "$WORKFLOW" >"$SRC_ONLY"
+assert_exit "bump that ignores Cargo.lock → fail" 1 "$CHECK" "$SRC_ONLY"
 
 # The push goes through the shared bot-push action (Issue #252); a workflow
 # that swaps it for a hand-rolled push must fail.

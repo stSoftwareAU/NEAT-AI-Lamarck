@@ -14,6 +14,7 @@
 use crate::candidates::CandidateStrategy;
 use crate::neutral_prune::FrozenEdges;
 use crate::width::{assert_written_width, validate_creature_width, value_width};
+use neat_core::float_format::format_g;
 use neat_core::{CreatureExport, creature_to_json};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -234,52 +235,6 @@ fn format_score_improved(score: f64, opening: f64) -> String {
     } else {
         format!("score: {formatted} improved by {}", format_g(delta, 3))
     }
-}
-
-/// Approximate C/awk `printf("%.*g", prec, v)` for commit-friendly scores.
-fn format_g(v: f64, prec: usize) -> String {
-    if !v.is_finite() {
-        return format!("{v}");
-    }
-    if v == 0.0 {
-        return "0".to_string();
-    }
-    let prec = prec.max(1);
-    let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
-    // %g: scientific when exp < -4 or exp >= precision.
-    if exp < -4 || exp >= prec as i32 {
-        let digits = prec.saturating_sub(1);
-        let s = format!("{v:.digits$e}");
-        return trim_g_scientific(&s);
-    }
-    let decimals = (prec as i32 - exp - 1).max(0) as usize;
-    let s = format!("{v:.decimals$}");
-    trim_trailing_zeros_and_dot(&s)
-}
-
-fn trim_g_scientific(s: &str) -> String {
-    // "1.23000e-6" → "1.23e-06" (C/awk printf %g style, two-digit exponent).
-    let Some((mant, exp)) = s.split_once('e') else {
-        return s.to_string();
-    };
-    let mant = trim_trailing_zeros_and_dot(mant);
-    let exp_i: i32 = exp.parse().unwrap_or(0);
-    format!("{mant}e{exp_i:+03}")
-}
-
-fn trim_trailing_zeros_and_dot(s: &str) -> String {
-    if !s.contains('.') {
-        return s.to_string();
-    }
-    let mut out = s.to_string();
-    while out.ends_with('0') {
-        out.pop();
-    }
-    if out.ends_with('.') {
-        out.pop();
-    }
-    out
 }
 
 fn strategy_emoji(strategy: CandidateStrategy) -> (&'static str, &'static str) {
@@ -651,13 +606,6 @@ mod tests {
             msg,
             "🦒 Lamarck · 2 accepts / 75 exps · last: 🎲 random · 🎯 neuron-1343748843 · score: 0.345153 improved by 3.2e-06"
         );
-    }
-
-    #[test]
-    fn format_g_matches_awk_style_sigfigs() {
-        assert_eq!(format_g(0.345153229634, 6), "0.345153");
-        assert_eq!(format_g(3.2e-6, 3), "3.2e-06");
-        assert_eq!(format_g(0.1, 6), "0.1");
     }
 
     /// Issue #187: a GRQ-sampler creature carrying per-neuron discovery /

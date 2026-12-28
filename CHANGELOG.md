@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The learning layout, learning signals, `%g` formatting, cancel signals and
+  run log now come from NEAT-AI-core (NEAT-AI-core#1104).** Lamarck's own copies
+  are deleted, so a fix in core reaches it. `scripts/spell-check.sh`,
+  `scripts/test-build-cleanup.sh` and `scripts/auto-version.sh` are now core's
+  files byte for byte, and `auto-version.sh` replaces
+  `scripts/bump-lamarck-version.sh`. A creature whose declared input width is
+  impossible is now refused before the learning pass sizes anything from it.
 - **Lamarck uses `NEAT-AI-core`'s corpus identity**
   (stSoftwareAU/NEAT-AI-core#1107) instead of its own formula, so the family's
   tools agree on "same corpus". **Saved observation statistics are rebuilt

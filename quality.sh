@@ -69,9 +69,6 @@ echo "WHAT: family-sync workflow validator behaviour (Issues #234, #235)..."
 echo "Validating the family-sync scripts/pin workflow (Issues #234, #235)..."
 ./scripts/check-family-sync-workflow.sh
 
-echo "WHAT: lamarck version bump against the PR base branch (Issue #190)..."
-./scripts/test-bump-lamarck-version.sh
-
 echo "WHAT: workflow install pin gate behaviour (Issue #169)..."
 ./scripts/test-check-workflow-npm-pins.sh
 

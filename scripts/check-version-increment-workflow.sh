@@ -4,7 +4,8 @@
 # The workflow must:
 #   1. Run on `pull_request` events only.
 #   2. Declare minimal permissions (`contents: write`).
-#   3. Invoke `scripts/bump-lamarck-version.sh`.
+#   3. Invoke `scripts/auto-version.sh --base-ref` over every build input:
+#      `lamarck/src`, `lamarck/Cargo.toml` and `Cargo.lock` (Issue #235).
 #   4. Gate commit/push behind a change-detection output (idempotent).
 #   5. Refuse to push onto a fork's PR branch.
 #   6. Use strict bash (`set -euo pipefail`).
@@ -60,10 +61,19 @@ else
   fail "no 'contents: write' permission — the job cannot push bumps"
 fi
 
-if grep -qE 'bump-lamarck-version\.sh' "$WORKFLOW"; then
-  ok "bump-lamarck-version.sh invocation present"
+# A moved family pin changes only the manifest and the lockfile, so a path left
+# out here would ship a different binary under an unchanged version. Line
+# continuations are joined first; the call may span lines.
+bump_covers_build_inputs() {
+  sed -e ':a' -e '/\\$/N; s/\\\n[[:space:]]*//; ta' "$WORKFLOW" \
+    | grep -vE '^[[:space:]]*#' \
+    | grep -E 'auto-version\.sh --base-ref .*--lockfile Cargo\.lock lamarck/Cargo\.toml lamarck/src lamarck/Cargo\.toml Cargo\.lock' >/dev/null
+}
+
+if bump_covers_build_inputs; then
+  ok "auto-version.sh --base-ref covers lamarck/src, lamarck/Cargo.toml and Cargo.lock"
 else
-  fail "no bump-lamarck-version.sh invocation"
+  fail "no auto-version.sh --base-ref call over lamarck/src, lamarck/Cargo.toml and Cargo.lock"
 fi
 
 # A milestone glob must appear as a real branch entry — either a block

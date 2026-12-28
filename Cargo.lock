@@ -245,14 +245,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "neat-cli"
+version = "0.49.0"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.49.0#cd2c417a9c14d43cdf377e1b016fe20578bed9f7"
+dependencies = [
+ "serde",
+ "serde_json",
+ "signal-hook",
+]
+
+[[package]]
 name = "neat-compact-f32"
-version = "0.48.5"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.48.5#02b576d512f8c638f9839d4ab398fdd2267a1e5b"
+version = "0.49.0"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.49.0#cd2c417a9c14d43cdf377e1b016fe20578bed9f7"
 
 [[package]]
 name = "neat-core"
-version = "0.48.5"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.48.5#02b576d512f8c638f9839d4ab398fdd2267a1e5b"
+version = "0.49.0"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.49.0#cd2c417a9c14d43cdf377e1b016fe20578bed9f7"
 dependencies = [
  "neat-compact-f32",
  "serde",
@@ -263,14 +273,14 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_lamarck"
-version = "0.1.101"
+version = "0.1.102"
 dependencies = [
  "clap",
+ "neat-cli",
  "neat-core",
  "rand",
  "serde",
  "serde_json",
- "signal-hook",
  "tempfile",
 ]
 

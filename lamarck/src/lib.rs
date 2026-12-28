@@ -8,7 +8,6 @@
 pub mod analysis;
 pub mod backprop;
 pub mod baseline;
-pub mod cancel;
 pub mod candidates;
 pub mod chunks;
 pub mod combos;
@@ -20,7 +19,6 @@ pub mod focus;
 pub mod followup;
 pub mod grafts;
 pub mod learning;
-pub mod log;
 pub mod memetic;
 pub mod memo;
 pub mod mirror;
@@ -56,7 +54,6 @@ pub use baseline::{
     MAX_AUTO_BASELINE_DRIFT_EPSILON, RememberedBaseline, estimate_corpus_records,
     resolve_baseline_drift_epsilon, training_data_key, tuned_baseline_drift_epsilon,
 };
-pub use cancel::CancelToken;
 pub use chunks::{ANALYSIS_CHUNK_RECORDS, DEFAULT_ANALYSIS_THREADS};
 pub use combos::{
     ComboSelectRequest, ComboSelection, Improver, MAX_COMBO_CANDIDATES, STACK_DAMPEN_EXPONENT,
@@ -100,6 +97,8 @@ pub use mirror::{
     MirrorPair, MirrorPolicy, MirrorRole, MirrorStats, PairOutcome, PerturbedScalar,
     SignedPerturbation, axis_failures, mirror_candidate, pair_outcomes, signed_perturbation,
 };
+pub use neat_cli::cancel::{self, CancelToken};
+pub use neat_cli::log;
 pub use neighbourhood::{
     FocusNeighbourhood, NeighbourhoodEdge, NeighbourhoodExpansion, NeighbourhoodLedger,
     NeighbourhoodLimits, NeighbourhoodLink, NeighbourhoodMember, NeighbourhoodRole,
@@ -112,7 +111,7 @@ pub use promote_gate::{
     DEFAULT_SCREEN_PROMOTE_SIGMA_K, GateThreshold, PromoteGate, PromoteGateMode, PromoteGateReplay,
     PromoteGateReplayAccumulator, ReplayedAccept, estimate_screen_sigma,
 };
-pub use propagate_layout::{PropagateLayout, accumulate_creature_learning};
+pub use propagate_layout::accumulate_creature_learning;
 pub use report::{
     FocusStatsAggregate, FocusStatsSummary, JournalReport, print_run_summary, report_from_journal,
 };
