@@ -166,9 +166,9 @@ assert_output_contains "missing digest names the remedy" "sha256:<digest>" \
 
 # The repository's own workflows must satisfy the gate (Issue #212).
 assert_exit "repository workflows → pass" 0 "$CHECK"
-assert_output_matches "semgrep container carries tag and digest" \
-  "^OK[[:space:]]+semgrep\.yml:[0-9]+: semgrep/semgrep:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$" \
-  "$CHECK" --verbose
+assert_output_matches "a pinned image is reported with its tag and digest" \
+  "^OK[[:space:]]+scan\.yml:[0-9]+: semgrep/semgrep:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$" \
+  "$CHECK" --verbose --dir "$WORK/quoted"
 
 # Usage errors and fail-loud behaviour.
 assert_exit "missing directory → usage error" 2 "$CHECK" --dir "$WORK/nope"
