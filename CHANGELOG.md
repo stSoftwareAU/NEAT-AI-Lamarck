@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Bot commits go through NEAT-AI-core's shared `bot-push` action
+  (NEAT-AI-core#1105).** Lamarck's own `.github/actions/bot-push` is removed.
+  `scripts/check-bot-push-callers.sh` replaces `check-bot-push-action.sh` and
+  checks the workflows that call it.
 - **The learning layout, learning signals, `%g` formatting, cancel signals and
   run log now come from NEAT-AI-core (NEAT-AI-core#1104).** Lamarck's own copies
   are deleted, so a fix in core reaches it. `scripts/spell-check.sh`,
