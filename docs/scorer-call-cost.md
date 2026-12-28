@@ -40,7 +40,7 @@ Two measurement paths produce the same decomposition, from the same fitting code
 
    ```bash
    SIZES=0,1,29 RATES=0.05,1 REPEATS=3 scripts/measure-scorer-call-cost.sh \
-     ../GRQ-cluster/network.json .lamarck/train-data \
+     <creature.json> .lamarck/train-data \
      ../NEAT-AI-scorer/target/release/rust_scorer
    ```
 
@@ -94,7 +94,7 @@ flowchart LR
 | Item | Value |
 |------|-------|
 | Host | 10-core Apple M4, 24 GiB RAM, macOS |
-| Creature | GRQ champion `../GRQ-cluster/network.json` — 2511 inputs, 1 output, 1605 non-input neurons, 22 016 synapses |
+| Creature | production champion, not public — 2511 inputs, 1 output, 1605 non-input neurons, 22 016 synapses |
 | Corpus | 21 GiB, 522 `*.bin` files (the `#75` baseline campaign corpus) |
 | Scorer | `NEAT-AI-scorer/target/release/rust_scorer`, locked two-argument form; CPU directory mode (the scorer's own GPU auto-fallback chose CPU) |
 | Batch sizes | 1, 2 and 30 creatures (baseline + 0, 1, 29 candidates) |
@@ -222,7 +222,7 @@ added is measurement: per-call records in the journal and their regression in
 ```bash
 # Direct sweep (needs the production creature, corpus and scorer):
 SIZES=0,1,29 RATES=0.05,1 REPEATS=3 scripts/measure-scorer-call-cost.sh \
-  ../GRQ-cluster/network.json .lamarck/train-data \
+  <creature.json> .lamarck/train-data \
   ../NEAT-AI-scorer/target/release/rust_scorer
 
 # Or from any run's journal, at no box cost:

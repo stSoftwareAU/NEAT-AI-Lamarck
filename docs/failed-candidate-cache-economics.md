@@ -19,7 +19,7 @@ Same host / creature / corpus as [`baseline-economics.md`](baseline-economics.md
 | Item | Value |
 |------|--------|
 | Host | Apple M4, arm64, macOS 26.6 |
-| Creature | `../GRQ-cluster/network.json` (~2511 inputs) |
+| Creature | the production creature, not public (~2511 inputs) |
 | Training | private copy of GRQ `trainData-binary_116` (~21 GiB, 2 262 277 records) under `.lamarck-baseline-45/train-data` |
 | Scorer | `../NEAT-AI-scorer/target/release/rust_scorer` (CPU directory mode; GPU deep-scratch auto-fallback) |
 | Binary | `neat_ai_lamarck` 0.1.20 release (`--failed-cache` re-wired onto the current run loop; screen/promote batches observed by the #92 ledger) |
@@ -53,6 +53,7 @@ Reproduce:
 ```bash
 cargo build --release -p neat_ai_lamarck
 SEEDS=1 ARM_SECONDS=600 \
+  CREATURE=<creature.json> TRAIN_DATA=.lamarck-baseline-45/train-data \
   COLD_START_JOURNAL=.lamarck-baseline-45/experiments.jsonl \
   bash scripts/run-failed-cache-economics.sh control treatment cold-start
 
@@ -140,7 +141,7 @@ Reproduce:
 ```bash
 SEEDS=1 ARM_SECONDS=2700 \
   OUT_DIR=.lamarck-failed-cache-45 \
-  TRAIN_DATA=.lamarck-baseline-45/train-data \
+  CREATURE=<creature.json> TRAIN_DATA=.lamarck-baseline-45/train-data \
   bash scripts/run-failed-cache-economics.sh control treatment
 ```
 

@@ -12,6 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (stSoftwareAU/NEAT-AI-core#1107) instead of its own formula, so the family's
   tools agree on "same corpus". **Saved observation statistics are rebuilt
   once**, because their stored identity no longer matches.
+- **The benchmark scripts run from a clean clone (Issue #363).** The
+  failed-cache, follow-up, screen-threshold, strategy-allocation and
+  strategy-priors scripts now default to a small made-up creature and corpus,
+  generated on first use by `scripts/public-fixture.sh`. Set `CREATURE` and
+  `TRAIN_DATA` together to measure your own; one without the other is refused.
+- `scripts/synthetic-cohort-fixture.py` names output neurons `output-<index>`,
+  as NEAT-AI does.
+- `scripts/check-private-repo-refs.py` refuses a reference to a repository that
+  is not public, by file and line, without naming it.
 
 ### Removed
 

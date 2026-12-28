@@ -7,7 +7,7 @@ Issue [#8](https://github.com/stSoftwareAU/NEAT-AI-Lamarck/issues/8) — strateg
 | Item | Value |
 |------|--------|
 | Host | Apple M4, arm64, macOS 26.6 |
-| Creature | `../GRQ-cluster/network.json` (~2511 inputs, ~1590 hidden) |
+| Creature | the production creature, not public (~2511 inputs, ~1590 hidden) |
 | Training | private copy of GRQ `trainData-binary_116` (~21 GiB, 2 262 277 records) under `.lamarck-baseline-45/train-data` (avoids mid-run deletion by GRQ `disk_guard` / `node.sh`) |
 | Scorer | `../NEAT-AI-scorer/target/release/rust_scorer` (CPU directory mode; GPU deep-scratch auto-fallback) |
 | Binary | `neat_ai_lamarck` release from Develop after #28 (improvement-weighted focus) |
@@ -32,7 +32,7 @@ Command shape:
 # Prefer a private train-data copy (or hold .in-use.lock): GRQ node.sh can
 # delete .trainData-binary_* mid-run.
 neat_ai_lamarck \
-  ../GRQ-cluster/network.json \
+  <creature.json> \
   .lamarck-baseline-45/train-data \
   --timeout-seconds 2700 --candidates 100 --seed 1 \
   --scorer ../NEAT-AI-scorer/target/release/rust_scorer \

@@ -113,7 +113,7 @@ assert_exit "floating action tag → fail" 1 "$CHECK" "$FLOATING_TAG"
 
 # Rule 8 — the canonical source must be named in full.
 WRONG_SOURCE="$TMP_DIR/wrong-source.yml"
-sed -E 's|stSoftwareAU/NEAT-AI-core|stSoftwareAU/NEAT-AI-somewhere-else|g' "$WORKFLOW" >"$WRONG_SOURCE"
+sed -E 's|stSoftwareAU/NEAT-AI-core|stSoftwareAU/NEAT-AI-scorer|g' "$WORKFLOW" >"$WRONG_SOURCE"
 assert_exit "canonical repo not named → fail" 1 "$CHECK" "$WRONG_SOURCE"
 
 # Rule 9 — a swallowed fetch error is the silent-failure shape this gate exists

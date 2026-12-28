@@ -171,7 +171,7 @@ is a design target, and no value below appears in the crate as behaviour.
 
 | Date | Creature | Inputs | Outputs | Neurons | Synapses |
 |------|----------|-------:|--------:|--------:|---------:|
-| 2025-10 | GRQ champion (`../GRQ-cluster/network.json`) | 2 511 | 1 | ~1 591 | ~21 000 |
+| 2025-10 | production champion | 2 511 | 1 | ~1 591 | ~21 000 |
 | 2026-09 | GRQ sampler history, as reported in issue #223 | 2 511 | 1 | ~7 363 | ~49 000 |
 
 The measured economics elsewhere in `docs/` were taken at the 2025-10 shape and

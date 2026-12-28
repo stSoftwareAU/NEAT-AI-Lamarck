@@ -23,7 +23,7 @@ Reproduce with:
 
 ```bash
 cargo build --release
-CREATURE=../GRQ-cluster/network.json \
+CREATURE=<creature.json> TRAIN_DATA=<data-dir> \
 SCORER=../NEAT-AI-scorer/target/release/rust_scorer \
 scripts/run-followup-economics.sh                     # or one arm at a time
 scripts/summarise-followup-economics.sh .lamarck-followup
@@ -47,7 +47,7 @@ flowchart TD
 | Item | Value |
 |------|--------|
 | Host | Apple M4, 10 cores, 24 GiB, macOS 26.6 |
-| Creature | `../GRQ-cluster/network.json` (2511 inputs, 1600 neurons) |
+| Creature | the production creature, not public (2511 inputs, 1600 neurons) |
 | Training | private copy of GRQ `.trainData-binary_116` (21 GiB, 2 262 277 records) under `.lamarck-followup/train-data`, per the #8 operational note |
 | Scorer | `../NEAT-AI-scorer/target/release/rust_scorer` (CPU directory mode) |
 | Binary | `neat_ai_lamarck` release build from this branch (post-#83 backprop blame routing, post-#74 combo attribution) |

@@ -19,11 +19,15 @@
 # Usage:
 #   scripts/run-screen-threshold-ab.sh [arm ...]
 #   SEEDS="1 2 3" ARM_SECONDS=2700 scripts/run-screen-threshold-ab.sh
+#
+# CREATURE and TRAIN_DATA default to a small made-up creature and corpus. Set
+# both to measure a creature of your own.
 set -euo pipefail
 
+# shellcheck source=scripts/public-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/public-fixture.sh"
+
 LAMARCK="${LAMARCK:-./target/release/neat_ai_lamarck}"
-CREATURE="${CREATURE:-../GRQ-cluster/network.json}"
-TRAIN_DATA="${TRAIN_DATA:-.lamarck-screen-thresholds/train-data}"
 SCORER="${SCORER:-../NEAT-AI-scorer/target/release/rust_scorer}"
 OUT_DIR="${OUT_DIR:-.lamarck-screen-thresholds}"
 
@@ -38,6 +42,7 @@ die() {
 
 [[ -x "$LAMARCK" ]] || die "lamarck binary not executable: $LAMARCK (cargo build --release)"
 [[ -x "$SCORER" ]] || die "scorer binary not executable: $SCORER"
+use_public_fixture_by_default || die "no creature and corpus to measure"
 [[ -f "$CREATURE" ]] || die "creature not found: $CREATURE"
 [[ -d "$TRAIN_DATA" ]] || die "training-data directory not found: $TRAIN_DATA"
 
