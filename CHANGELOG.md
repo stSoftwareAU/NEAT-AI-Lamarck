@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Learning signals change for creatures with Mish neurons, and for some with
+  LogSigmoid neurons.** The `neat-core` and `neat-cli` pins move from v0.49.2 to
+  v0.50.5, which corrects two slopes. Mish now has its true slope
+  (NEAT-AI-core#1110), and LogSigmoid has a slope of 1 instead of NaN for inputs
+  below about -88.73 (NEAT-AI-core#1122). The errors passed back through those
+  neurons differ from earlier versions, and so can the candidates Lamarck
+  proposes.
 - **The Semgrep check now runs NEAT-AI-core's shared scan (NEAT-AI-core#1106).**
   Semgrep moves from 1.86.0 to the family's 1.175.0, and the scan covers the
   whole repository. Later versions arrive as Dependabot bumps of the action.
