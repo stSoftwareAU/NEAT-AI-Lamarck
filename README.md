@@ -2612,10 +2612,10 @@ flowchart TD
 ### Shared bot-push action
 
 `auto-format.yml`, `version-increment.yml` and `family-sync.yml` all commit
-their changes back to the PR branch through one composite action,
-[`.github/actions/bot-push`](./.github/actions/bot-push/action.yml)
-(Issue #252). Previously each workflow carried its own copy of the token mint and the
-push, and the copies had already drifted apart. The action mints a repo-scoped
+their changes back to the PR branch through NEAT-AI-core's
+[`bot-push`](https://github.com/stSoftwareAU/NEAT-AI-core/blob/Develop/.github/actions/bot-push/action.yml)
+action, pinned to a commit, which the whole family shares (NEAT-AI-core#1105).
+The action mints a repo-scoped
 App token, then commits the paths it is given and pushes with the App token → `ACTIONS_PUSH` → `GITHUB_TOKEN` fallback chain.
 It uses absolute `git`/`base64` paths, disables hooks, passes the token only
 as a per-command `extraheader` and masks its base64 form in the log.
@@ -2627,16 +2627,16 @@ second job, `commit`, calls the action, which applies only the parts of the patc
 under the paths the caller names and runs none of it. A head branch deleted mid-run is skipped, but an
 unreachable origin fails the job. The commit is rebased onto whatever another
 bot job pushed in the meantime, never force-pushed.
-`scripts/check-bot-push-action.sh` (run from `quality.sh` and CI) validates the
-action. It also fails when a workflow grows its own push logic back, or calls
-the action without a patch or the push secrets. `scripts/test-check-bot-push-action.sh`
-exercises each rule.
+`scripts/check-bot-push-callers.sh` (run from `quality.sh` and CI) fails when a
+workflow grows its own push logic back, or calls the action unpinned, without a
+patch or without the push secrets. `scripts/test-check-bot-push-callers.sh`
+exercises each rule. The action's own tests live beside it in NEAT-AI-core.
 
 ```mermaid
 sequenceDiagram
     participant W as Bot workflow (auto-format / version-increment / family-sync)
     participant C as its commit job
-    participant A as .github/actions/bot-push
+    participant A as NEAT-AI-core bot-push
     participant O as origin (PR head branch)
     W->>W: make changes, resolve commit message (no token in scope)
     W->>C: change.patch, commit SHA, commit message

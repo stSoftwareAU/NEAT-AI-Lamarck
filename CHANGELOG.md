@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `COSINE`, the negative side of `SQUARE`), where they used to move the wrong
   way. `meanDerivative` in the journal can now be negative. The `neat-core` and
   `neat-cli` pins move to v0.50.0.
+- **Bot commits go through NEAT-AI-core's shared `bot-push` action
+  (NEAT-AI-core#1105).** Lamarck's own `.github/actions/bot-push` is removed.
+  `scripts/check-bot-push-callers.sh` replaces `check-bot-push-action.sh` and
+  checks the workflows that call it.
 - **The Semgrep check now runs NEAT-AI-core's shared scan (NEAT-AI-core#1106).**
   Semgrep moves from 1.86.0 to the family's 1.175.0, and the scan covers the
   whole repository. Later versions arrive as Dependabot bumps of the action.

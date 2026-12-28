@@ -33,7 +33,7 @@
 # job that can only read the repository and is given no secret. It hands its
 # change over as a patch, and the `commit` job commits that without running it.
 #
-# Pushes through the shared `.github/actions/bot-push` action (Issue #252):
+# Pushes through NEAT-AI-core's shared `bot-push` action (NEAT-AI-core#1105):
 # App token -> ACTIONS_PUSH -> GITHUB_TOKEN, rebased before the push.
 # `version-increment.yml` is paths-filtered to `lamarck/src/**`,
 # `lamarck/Cargo.toml` and `Cargo.lock`, so a script refresh alone does not
@@ -236,10 +236,10 @@ jobs:
 
       # One commit, one push: a refreshed script and a moved pin travel
       # together, so neither can race the other onto the branch. The shared
-      # bot-push action (Issue #252) rebases onto whatever version-increment
+      # bot-push action (core#1105) rebases onto whatever version-increment
       # pushed while this job ran, so a concurrent commit is not clobbered.
       - name: Commit and push the refreshed scripts and the moved pin
-        uses: ./.github/actions/bot-push
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: ${{ needs.family-sync.outputs.commit_message }}
