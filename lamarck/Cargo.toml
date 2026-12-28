@@ -31,10 +31,10 @@ path = "src/lib.rs"
 # moves only through this repository's own PR, where `scripts/family-pins.sh`
 # refreshes it to core's latest release and CI judges the result (Issue #235).
 # Keep it on one line — that is the form family-pins.sh rewrites.
-neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.50.3" }
+neat-core = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.50.6" }
 # Terminal log lines and SIGINT/SIGTERM cancellation, shared with the other
 # trainers (NEAT-AI-core#998). Same repository, so the two tags move together.
-neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.50.3" }
+neat-cli = { git = "https://github.com/stSoftwareAU/NEAT-AI-core", tag = "v0.50.6" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
