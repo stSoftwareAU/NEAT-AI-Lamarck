@@ -94,6 +94,15 @@ echo "WHAT: cargo-quality trigger overlap gate behaviour (Issue #213)..."
 echo "Refusing a cargo-quality trigger that duplicates ci.yml (Issue #213)..."
 ./scripts/check-cargo-quality-overlap.sh
 
+echo "WHAT: private repository reference gate behaviour (Issue #363)..."
+python3 scripts/test-check-private-repo-refs.py
+
+echo "Refusing a reference to a repository that is not public (Issue #363)..."
+python3 scripts/check-private-repo-refs.py
+
+echo "WHAT: benchmark scripts run on the made-up creature (Issue #363)..."
+./scripts/test-public-fixture.sh
+
 echo "WHAT: Dependabot advisory-channel gate behaviour (Issue #215)..."
 ./scripts/test-check-dependabot-config.sh
 

@@ -196,6 +196,15 @@ jobs:
           python3 scripts/check-ci-gating.py
           python3 scripts/test-ci-gating.py
 
+      - name: WHAT — private repository reference gate behaviour (Issue #363)
+        run: python3 scripts/test-check-private-repo-refs.py
+
+      - name: Refuse a reference to a repository that is not public (Issue #363)
+        run: python3 scripts/check-private-repo-refs.py
+
+      - name: WHAT — benchmark scripts run on the made-up creature (Issue #363)
+        run: ./scripts/test-public-fixture.sh
+
       - name: WHAT — cargo-quality trigger overlap gate behaviour (Issue #213)
         run: ./scripts/test-check-cargo-quality-overlap.sh
 

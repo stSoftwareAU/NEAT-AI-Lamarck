@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The benchmark scripts run from a clean clone (Issue #363).** The
+  failed-cache, follow-up, screen-threshold, strategy-allocation and
+  strategy-priors scripts now default to a small made-up creature and corpus,
+  generated on first use by `scripts/public-fixture.sh`. Set `CREATURE` and
+  `TRAIN_DATA` together to measure your own; one without the other is refused.
+- `scripts/synthetic-cohort-fixture.py` names output neurons `output-<index>`,
+  as NEAT-AI does.
+- `scripts/check-private-repo-refs.py` refuses a reference to a repository that
+  is not public, by file and line, without naming it.
+
 ### Removed
 
 - Removed the unused TypeScript fixture placeholder and Deno tooling (Issue #362).
