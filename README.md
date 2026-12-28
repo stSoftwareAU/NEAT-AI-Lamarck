@@ -2514,9 +2514,10 @@ flowchart LR
 ```
 
 Bumping a container image is the same reviewed change as any other pin: update
-the tag, the digest and the version-label comment in lockstep (the protocol is
-documented at the top of `.github/workflows/semgrep.yml`), then re-run
-`./quality.sh`.
+the tag, the digest and the version-label comment in lockstep, then re-run
+`./quality.sh`. No workflow here runs a container of its own at present: the
+Semgrep scan moved into NEAT-AI-core's shared action
+(NEAT-AI-core#1106), whose pin Dependabot moves.
 
 ### Dependabot advisory channel (Issue #215)
 
@@ -2546,8 +2547,8 @@ GitHub reads it, to declare `version: 2`, and to carry a
 `package-ecosystem: "cargo"` entry naming a `directory` (or `directories`) and a
 `schedule.interval` Dependabot accepts. The same file's `github-actions` entry,
 allowed only `stSoftwareAU/NEAT-AI-core*` with no cooldown for our own modules
-(NEAT-AI-Backpropagation#261), moves the Markdown lint pin to each new core
-release (NEAT-AI-core#1081).
+(NEAT-AI-Backpropagation#261), moves the Markdown lint and Semgrep pins to each
+new core release (NEAT-AI-core#1081).
 
 ```bash
 ./scripts/check-dependabot-config.sh                 # .github/dependabot.yml
