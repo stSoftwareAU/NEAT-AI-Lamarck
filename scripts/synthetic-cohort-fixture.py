@@ -2,7 +2,8 @@
 """Write a public synthetic forward-only creature and training corpus.
 
 Used as CREATURE / TRAIN_DATA for scripts/run-scorer-cohort-ab.sh (issue #306)
-when the production creature is unavailable. Deterministic from --seed.
+and, through scripts/public-fixture.sh, as the default of the other benchmark
+scripts (issue #363). Deterministic from --seed.
 
   python3 scripts/synthetic-cohort-fixture.py --out DIR \
       [--inputs 64] [--hidden 128,128] [--outputs 1] [--records 20000] [--seed 1]
@@ -28,7 +29,7 @@ def build(args):
     layers = [[f"input-{i}" for i in range(args.inputs)]]
     for li, w in enumerate(widths):
         layers.append([f"h{li}-{j}" for j in range(w)])
-    layers.append([f"o{k}" for k in range(args.outputs)])
+    layers.append([f"output-{k}" for k in range(args.outputs)])
 
     neurons = []
     synapses = []

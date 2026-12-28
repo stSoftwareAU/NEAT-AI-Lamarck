@@ -23,9 +23,7 @@ pin, so a breaking core release turns your PR red rather than merging unbuilt.
 
 **Every binary-affecting change must bump the patch version in
 [`lamarck/Cargo.toml`](./lamarck/Cargo.toml)** (and keep `Cargo.lock` in sync).
-Remote GRQ runners use the same pattern as
-[`runlib.sh`](https://github.com/stSoftwareAU/GRQ-taxation/blob/Develop/scripts/runlib.sh):
-they compare the installed `neat_ai_lamarck` version marker against
+Remote runners use [`scripts/runlib.sh`](./scripts/runlib.sh): they compare the installed `neat_ai_lamarck` version marker against
 `Cargo.toml` and skip rebuilding when they match. Forgetting to bump leaves
 stale binaries on remote machines.
 

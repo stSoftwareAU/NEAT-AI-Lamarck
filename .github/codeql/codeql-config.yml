@@ -1,4 +1,4 @@
-# CodeQL advanced-setup configuration (stSoftwareAU/VibeCoder#2716).
+# CodeQL advanced-setup configuration.
 #
 # Three rules misfire on neural-network code that holds no secrets:
 #   rust/cleartext-logging             - neuron and synapse UUIDs in log lines
