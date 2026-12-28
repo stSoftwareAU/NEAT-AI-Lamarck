@@ -7,7 +7,7 @@ line, never spelled out, so neither this file nor its output names a private
 repository.
 
 Two forms are read: a GitHub reference (owner/name), and a path to a sibling
-clone (../Name/, which starts with a capital in this family). CHANGELOG.md,
+clone (../<name>/, which starts with a capital in this family). CHANGELOG.md,
 docs/archive and docs/evidence are records of past work and are left alone.
 
   check-private-repo-refs.py [ROOT]
