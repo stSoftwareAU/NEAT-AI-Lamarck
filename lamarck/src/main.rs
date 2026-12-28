@@ -21,7 +21,7 @@ use neat_ai_lamarck::{
     DEFAULT_FOCUS_NEIGHBOURHOOD_NEURONS, DEFAULT_FOCUS_NEIGHBOURHOOD_RADIUS,
     DEFAULT_FOLLOWUP_CANDIDATES, DEFAULT_FOLLOWUP_EXPERIMENTS, DEFAULT_MIN_IMPROVEMENT,
     DEFAULT_SCREEN_PROMOTE_SIGMA_K, DEFAULT_SCREEN_PROMOTE_THRESHOLD, DEFAULT_SCREEN_SAMPLE_RATE,
-    DEFAULT_TIMEOUT_SECONDS, ExternalScorer, LamarckConfig, PromoteGateMode, ScorerCohortMode,
+    DEFAULT_TIMEOUT_SECONDS, ExternalScorer, LamarckConfig, PromoteGateMode, ScorerCohortMode, log,
     print_run_summary, report_from_journal, run_optimisation_cancellable,
 };
 use std::path::PathBuf;
@@ -458,6 +458,7 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
+    log::init("LAMARCK_NO_COLOR");
     let cli = Cli::parse();
 
     if let Some(Commands::Report { journal }) = cli.command {
@@ -664,9 +665,9 @@ fn main() -> ExitCode {
     let outcome = run_optimisation_cancellable(&config, &scorer, &cancel);
     if cohort_mode != ScorerCohortMode::Off {
         let tally = scorer.cohort_tally();
-        neat_ai_lamarck::log::info(&tally.summary_line(cohort_mode));
+        log::info(&tally.summary_line(cohort_mode));
         if tally.requested_calls > 0 && tally.hosted_calls == 0 {
-            neat_ai_lamarck::log::warn(
+            log::warn(
                 "--scorer-cohort was requested but the scorer never hosted a cohort; every call used directory mode or failed",
             );
         }

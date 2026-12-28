@@ -39,7 +39,7 @@ on:
       - "lamarck/src/**"
       - "lamarck/Cargo.toml"
       - "Cargo.lock"
-      - "scripts/bump-lamarck-version.sh"
+      - "scripts/auto-version.sh"
       - ".github/workflows/version-increment.yml"
 
 permissions:
@@ -88,7 +88,10 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          if ./scripts/bump-lamarck-version.sh --base-ref "origin/${PR_BASE_REF}"; then
+          # A moved family pin changes only the manifest and lockfile, and must
+          # still bump: remotes rebuild on a version change (Issue #235).
+          if ./scripts/auto-version.sh --base-ref "origin/${PR_BASE_REF}" --lockfile Cargo.lock \
+            lamarck/Cargo.toml lamarck/src lamarck/Cargo.toml Cargo.lock; then
             git diff --binary -- lamarck/Cargo.toml Cargo.lock >"$RUNNER_TEMP/change.patch"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           else

@@ -830,8 +830,10 @@ Lamarck ports NEAT-AI backprop behaviour by wiring creatures through neat-core's
 `propagate_topological_loop_with_roles`, then folding the result into an
 analyse-without-apply `LearningSignal`.
 
-- Config / LR / limits / sparse ratio: `lamarck/src/backprop.rs`
-- Creature → `PropagateInput` layout + sparse RNG: `lamarck/src/propagate_layout.rs`
+- Config / limits / learning signals: neat-core `backprop_signal`
+- Learning rate and applying a signal: `lamarck/src/backprop.rs`
+- Creature → `PropagateInput` layout + sparse selection: neat-core `propagate_layout`
+- Training-data scan + sparse RNG: `lamarck/src/propagate_layout.rs`
 - Apply (optional): `apply_learnings` clones the creature and writes proposed
   bias/weight updates — optimisation still accepts only via the scorer
 - Defaults use fixed `generations: 1.0` and `sparse_ratio: 1.0` for
@@ -2202,7 +2204,6 @@ NEAT-AI-Lamarck/
     ├── analysis.rs          # the two fused per-experiment training scans
     ├── chunks.rs            # deterministic analysis chunking (issue #107)
     ├── memo.rs              # cross-experiment analysis memo (issue #106)
-    ├── cancel.rs            # SIGINT/SIGTERM cancel token (issue #72)
     ├── parity.rs            # Phase-0 scorer parity gate
     ├── baseline.rs          # remembered full-corpus baseline (issue #113)
     ├── observations.rs      # observations.statistics cache
@@ -2235,8 +2236,7 @@ NEAT-AI-Lamarck/
     ├── validate.rs          # neat_core::creature_validate output gate (issue #192)
     ├── memetic.rs           # memetic prune + write-path guard (issues #197, #199)
     ├── width.rs             # input/output observation-width guard (issue #165)
-    ├── weight_bench/        # offline weight-optimiser routing experiment (issue #266)
-    └── log.rs
+    └── weight_bench/        # offline weight-optimiser routing experiment (issue #266)
 ```
 
 `docs/` holds the measurement write-ups linked throughout this README; the one
@@ -2592,17 +2592,16 @@ after a bump is a no-op. The skip decides on versions, not on an earlier bot
 commit, so a PR whose base caught up to its earlier bump is bumped again
 (Issue #286). `scripts/check-version-increment-workflow.sh` validates the
 workflow from `quality.sh`; its own behaviour is exercised by
-`scripts/test-check-version-increment-workflow.sh`, and
-`scripts/test-bump-lamarck-version.sh` runs
-`scripts/bump-lamarck-version.sh` against throwaway repositories to prove the
-bump works off any base branch.
+`scripts/test-check-version-increment-workflow.sh`. The bump itself is
+`scripts/auto-version.sh`, a byte-for-byte copy of NEAT-AI-core's, whose tests
+live there.
 
 ```mermaid
 flowchart TD
     PR["PR touches lamarck/src/**,<br/>lamarck/Cargo.toml or Cargo.lock"] --> Filter{"base branch is<br/>Develop or milestone/**?"}
     Filter -->|no| Skip["workflow does not run"]
     Filter -->|yes| Fetch["fetch origin/&lt;PR base ref&gt;<br/>(fails loud if missing)"]
-    Fetch --> Bump["bump-lamarck-version.sh<br/>--base-ref origin/&lt;PR base ref&gt;"]
+    Fetch --> Bump["auto-version.sh<br/>--base-ref origin/&lt;PR base ref&gt;"]
     Bump -->|behind base| Fail["exit 2 — downgrade refused"]
     Bump -->|already ahead / no build-input change| Noop["exit 1 — skip, idempotent"]
     Bump -->|equal to base| Patch["patch++ in Cargo.toml + Cargo.lock"]

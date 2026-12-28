@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Exercise quality.sh's build lifetime without compiling or contacting registries.
+#
+# COPY CONTRACT (Issue #1001): this file has one home —
+# `scripts/test-build-cleanup.sh` on NEAT-AI-core `Develop`. NEAT-AI-Forests and
+# NEAT-AI-Lamarck copy it byte-for-byte into their own `scripts/`; behaviour
+# changes are made *here* and re-copied outward, never edited downstream. It
+# exercises the *sibling's* `quality.sh` and `scripts/report-experiments.sh`
+# against `scripts/cargo-build-cleanup.sh`, so it runs in the sibling, not here.
 set -euo pipefail
 # Isolate fixture ownership from an enclosing managed quality run.
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR NEAT_CARGO_CLEANUP_ROOT
@@ -44,8 +51,9 @@ for outcome in success failure shared; do
   for script in "$ROOT"/scripts/*.sh; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/$(basename "$script")"
   done
-  for script in check-ci-gating.py test-ci-gating.py; do
-    printf '# Independent CI gate stub for the build lifecycle fixture.\n' > "$repo/scripts/$script"
+  # A sibling may run Python gates as well (Lamarck's CI gating check).
+  for script in "$ROOT"/scripts/*.py; do
+    [ ! -f "$script" ] || printf '# Stub.\n' > "$repo/scripts/$(basename "$script")"
   done
   if [ -f "$ROOT/scripts/cargo-build-cleanup.sh" ]; then
     cp "$ROOT/scripts/cargo-build-cleanup.sh" "$repo/scripts/"
@@ -66,7 +74,7 @@ for outcome in success failure shared; do
   rc=0
   (cd "$repo" && HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
     CARGO_TARGET_DIR="$shared" FAKE_CARGO_EXIT="$expected" TARGET_LOG="$repo/targets" \
-    NEAT_AI_TS_ROOT="$repo" bash "$entry" "${args[@]}") > "$repo/log" 2>&1 || rc=$?
+    NEAT_AI_TS_ROOT="$repo" bash "$entry" ${args[@]+"${args[@]}"}) > "$repo/log" 2>&1 || rc=$?
   if [ "$rc" -ne "$expected" ]; then cat "$repo/log"; echo "wrong status: $rc"; exit 1; fi
   test -s "$repo/targets"
   while IFS= read -r target; do
