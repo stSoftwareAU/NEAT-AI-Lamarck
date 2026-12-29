@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   move the right way on a squash that falls as its input rises (`COMPLEMENT`,
   `COSINE`, the negative side of `SQUARE`), where they used to move the wrong
   way. `meanDerivative` in the journal can now be negative. The `neat-core` and
-  `neat-cli` pins move to v0.50.8.
+  `neat-cli` pins move from v0.49.2 to v0.50.2 or later;
+  `lamarck/Cargo.toml` holds the exact release.
 - **Learning signals change for creatures with Mish neurons, and for some with
   LogSigmoid neurons.** NEAT-AI-core v0.50.0 gives Mish its true slope
   (NEAT-AI-core#1110), and v0.50.2 gives LogSigmoid a slope of 1 instead of NaN

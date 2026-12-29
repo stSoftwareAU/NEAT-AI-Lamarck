@@ -1,9 +1,14 @@
 ## Summary
 
-The `[Unreleased]` changelog now gives the current `neat-core` and `neat-cli`
-pin, v0.50.8. A new entry says that learning signals, and so proposed
-candidates, can change for creatures with Mish or LogSigmoid neurons.
-Documentation only.
+The `[Unreleased]` changelog no longer names an out-of-date `neat-core` and
+`neat-cli` pin: it says the pins move from v0.49.2 to v0.50.2 or later, and
+that `lamarck/Cargo.toml` holds the exact release. A new entry says that
+learning signals, and so proposed candidates, can change for creatures with
+Mish or LogSigmoid neurons.
+
+This PR also changes the built dependency. The family-sync job moved both core
+pins from v0.50.8 to v0.50.13 (NEAT-AI-core#1127 to #1131) in
+`lamarck/Cargo.toml` and `Cargo.lock`, and the crate version is now 0.1.108.
 
 Closes #375
 
@@ -18,8 +23,11 @@ Closes #375
 
 ### Essential Design Decisions
 
-- The issue asks for v0.50.6, the pin when it was filed. #374 has since moved
-  both pins to v0.50.8, so the entry says v0.50.8.
+- The issue asks to correct the pin version, v0.50.6 when it was filed. The
+  family-sync job has since moved the pin twice (to v0.50.8 in #374, to v0.50.13
+  in this PR) and can move it again on any push. So the entry gives a lower
+  bound, v0.50.2, which carries both slope corrections, and points to
+  `lamarck/Cargo.toml` for the exact release.
 - The new entry names the core release that carries each correction, not the
   current pin, so a later pin move does not make it wrong.
 
@@ -35,19 +43,27 @@ Closes #375
 
 ## Evidence
 
-- `lamarck/Cargo.toml` and `Cargo.lock` pin v0.50.8.
+- `lamarck/Cargo.toml` and `Cargo.lock` pin v0.50.13.
+- The v0.50.8 to v0.50.13 compare adds crossover and parent-choice modules, adds
+  a second synapse input to core's creature loader for them, and changes
+  `synthetic_connections` to leave out backward connections on forward-only
+  creatures. Lamarck imports neither core's `Creature` type, nor `mutate`, nor
+  `synthetic_connections`, so no behaviour change for Lamarck is expected.
 - At core v0.50.8, `apply_calculate_error` in `neat-core/src/error.rs` reads the
-  slope for both squashes. Mish on its falling piece uses an exact inverse
-  instead, and LogSigmoid used to fall back to its inverse when the slope was
-  NaN. Hence "can differ" in the entry.
+  slope for both squashes, and the compare above leaves that file unchanged.
+  Mish on its falling piece uses an exact inverse instead, and LogSigmoid used
+  to fall back to its inverse when the slope was NaN. Hence "can differ" in the
+  entry.
 - NEAT-AI-core#1110: fix(squash)!: use Mish's true slope
 - NEAT-AI-core#1122: Give LogSigmoid a slope of 1, not NaN, far below zero
 - No screenshot: no UI file changes.
 
 ## Test Plan
 
-- No test added: only changelog text changes, and nothing in the code does.
-- `./quality.sh` passed with the changelog edit committed.
-- `markdownlint-cli2` and `./scripts/spell-check.sh` report no problems.
+- No test added: the hand-written change is changelog and summary text, and the
+  pin and version changes come from the PR's bot commits.
+- `./quality.sh` passed at v0.50.13 with the new changelog wording, including
+  the workspace tests, clippy and `cargo deny check`.
+- `markdownlint-cli2` reports no problems.
 - Not checked: no before and after training run was made. The effect is taken
-  from core's source and the two core pull requests.
+  from core's source and pull requests.
