@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **The secret scan is now NEAT-AI-core's shared one (NEAT-AI-core#1116).**
+  `gitleaks.yml` calls core's action, so the whole family runs one pinned
+  gitleaks version (now 8.30.1) and Dependabot moves it. A scan that cannot see
+  the pull request's commits, or that has no rules, fails.
+
 ### Changed
 
 - **Focus statistics take each squash's slope from NEAT-AI-core**
