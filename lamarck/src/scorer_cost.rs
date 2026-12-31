@@ -141,7 +141,7 @@ pub fn fit_calls(calls: &[(u64, u128)]) -> CallCostFit {
         .sum();
     fit.fixed_ms = Some(intercept);
     fit.marginal_ms_per_creature = Some(slope);
-    fit.r_squared = (syy > 0.0).then(|| 1.0 - residual / syy);
+    fit.r_squared = (syy > 0.0).then_some(1.0 - residual / syy);
     fit.fixed_ms_share_at_mean = (mean_y > 0.0).then_some(intercept / mean_y);
     fit
 }

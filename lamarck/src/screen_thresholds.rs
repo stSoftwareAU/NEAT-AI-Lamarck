@@ -892,7 +892,7 @@ impl ScreenThresholdReplayAccumulator {
         total_score_improvement: Option<f64>,
     ) -> ScreenThresholdReplay {
         let promote_ms_per_creature =
-            (self.promote_creatures > 0.0).then(|| self.promote_ms / self.promote_creatures);
+            (self.promote_creatures > 0.0).then_some(self.promote_ms / self.promote_creatures);
         let net_avoided = self.promotions_avoided as f64 - self.promotions_added as f64;
         let promote_seconds_saved =
             promote_ms_per_creature.map(|per_creature| net_avoided * per_creature / 1_000.0);
@@ -907,7 +907,7 @@ impl ScreenThresholdReplayAccumulator {
         ) {
             (Some(delta), Some(wall), Some(saved)) => {
                 let hours = (wall as f64 / 3_600_000.0) - (saved / 3_600.0);
-                (hours > 0.0).then(|| (delta - self.improvement_dropped) / hours)
+                (hours > 0.0).then_some((delta - self.improvement_dropped) / hours)
             }
             _ => None,
         };

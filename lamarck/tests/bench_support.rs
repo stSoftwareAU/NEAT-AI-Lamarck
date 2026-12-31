@@ -46,8 +46,7 @@ fn creature_json_builds_the_documented_shape() {
 
     // Three TANH hiddens plus the single IDENTITY output `o1`.
     assert_eq!(creature.neurons.len(), 4);
-    for h in 0..3 {
-        let neuron = &creature.neurons[h];
+    for (h, neuron) in creature.neurons[..3].iter().enumerate() {
         assert_eq!(neuron.uuid, format!("h{h}"));
         assert_eq!(neuron.neuron_type, "hidden");
         assert_eq!(neuron.squash.as_deref(), Some("TANH"));
