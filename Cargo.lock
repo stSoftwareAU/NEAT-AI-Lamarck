@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_lamarck"
-version = "0.1.109"
+version = "0.1.110"
 dependencies = [
  "clap",
  "neat-cli",
