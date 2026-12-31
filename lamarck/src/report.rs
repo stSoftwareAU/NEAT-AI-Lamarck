@@ -282,7 +282,7 @@ impl FocusStatsAccumulator {
             mean_near_zero_fraction: mean(self.near_zero_fraction),
             mean_post_variance: mean(self.post_variance),
             mean_abs_blame: (self.blame_records > 0)
-                .then(|| self.abs_blame / self.blame_records as f64),
+                .then_some(self.abs_blame / self.blame_records as f64),
             squash_counts: self.squash_counts,
         }
     }

@@ -423,7 +423,7 @@ impl ScreenCalibrationAccumulator {
             promoted_worse: full_deltas.iter().filter(|d| **d < 0.0).count() as u64,
             promoted_clearing_accept_bar: full_deltas.iter().filter(|d| **d > band).count() as u64,
             promoted_materially_worse: full_deltas.iter().filter(|d| **d < -band).count() as u64,
-            promotion_precision: (paired > 0).then(|| improved as f64 / paired as f64),
+            promotion_precision: (paired > 0).then_some(improved as f64 / paired as f64),
             full_delta: distribution(&full_deltas),
             screen_noise: screen_noise(&self.pairs, band),
             baseline_sample_gap: baseline_gap(&self.baseline_gaps),
@@ -504,7 +504,7 @@ fn by_strategy(
                 screened: screened.get(&strategy).copied().unwrap_or(paired),
                 paired,
                 promoted_improved: improved,
-                promotion_precision: (paired > 0).then(|| improved as f64 / paired as f64),
+                promotion_precision: (paired > 0).then_some(improved as f64 / paired as f64),
                 clearing_accept_bar: full_deltas.iter().filter(|delta| **delta > band).count()
                     as u64,
                 mean_screen_delta: (paired > 0)
