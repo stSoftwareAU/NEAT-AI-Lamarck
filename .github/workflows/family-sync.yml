@@ -33,8 +33,10 @@
 # job that can only read the repository and is given no secret. It hands its
 # change over as a patch, and the `commit` job commits that without running it.
 #
-# Pushes through NEAT-AI-core's shared `bot-push` action (NEAT-AI-core#1105):
-# App token -> ACTIONS_PUSH -> GITHUB_TOKEN, rebased before the push.
+# Pushes through NEAT-AI-core's shared `bot-push` action (NEAT-AI-core#1105),
+# which rebases before the push. It pushes with a short-lived GitHub App token
+# for this repository and nothing else; without it the job fails rather than
+# pushing with another credential (Issue #383).
 # `version-increment.yml` is paths-filtered to `lamarck/src/**`,
 # `lamarck/Cargo.toml` and `Cargo.lock`, so a script refresh alone does not
 # bump the crate version but a moved pin does.
@@ -74,7 +76,6 @@ jobs:
       commit: ${{ steps.checkout.outputs.commit }}
       commit_message: ${{ steps.message.outputs.commit_message }}
     env:
-      PUSH_APP_CONFIGURED: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID != '' && secrets.ACTIONS_PUSH_APP_PRIVATE_KEY != '' }}
       CANONICAL_REPO: stSoftwareAU/NEAT-AI-core
       CANONICAL_REF: Develop
       CANONICAL_PATHS: "scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh"
@@ -138,10 +139,9 @@ jobs:
           done
           echo "changed=${changed}" >>"$GITHUB_OUTPUT"
 
-      # The refreshed bytes are gated *here*, where they arrive. A push made
-      # with the default GITHUB_TOKEN starts no new workflow run, so the CI
-      # jobs of this run only ever saw the pre-refresh checkout — without this,
-      # a refreshed script could merge ungated.
+      # The refreshed bytes are gated *here*, before they are pushed. The CI
+      # jobs of this run only ever saw the pre-refresh checkout, so a broken
+      # refresh fails this job instead of reaching the branch.
       - name: Gate the refreshed scripts
         if: steps.compare.outputs.changed == 'true'
         run: |
@@ -168,8 +168,8 @@ jobs:
           echo "changed=true" >>"$GITHUB_OUTPUT"
           # A moved pin is compiled and tested where it arrives, for the same
           # reason the refreshed scripts are gated above: without this, a
-          # breaking core release would land on the branch with CI already
-          # green and nothing having built it.
+          # breaking core release would land on the branch before anything had
+          # built it.
           cargo test --workspace --all-features -- --test-threads=2
 
       - name: Compose the sync commit message and patch
@@ -186,13 +186,6 @@ jobs:
           fi
           if [ "$PIN_MOVED" = "true" ]; then
             body="${body}Move the neat-core pin to ${CANONICAL_REPO}'s latest release (Issue #235)."$'\n'
-          fi
-          # A push made with the default GITHUB_TOKEN starts no new workflow
-          # run, so version-increment.yml does not see this commit and the
-          # crate version bump has to ride the next push to the branch. Say so
-          # rather than leaving the missing bump to be discovered after merge.
-          if [ "$PIN_MOVED" = "true" ] && [ "$PUSH_APP_CONFIGURED" != "true" ]; then
-            echo "::warning::the neat-core pin moved, but this push uses the fallback token — version-increment.yml will not run on it, so the crate version bumps on the next push to this branch"
           fi
           {
             echo "commit_message<<SYNC_COMMIT_MESSAGE_EOF"
@@ -214,7 +207,7 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # Holds the push App's key, so it runs none of the scripts above: it takes
   # their patch, limited to `add-paths`, and commits it.
   commit:
     name: Commit the refreshed scripts and the moved pin
@@ -222,8 +215,9 @@ jobs:
     if: needs.family-sync.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Read only: the push uses the App token that bot-push mints (Issue #383).
     permissions:
-      contents: write
+      contents: read
 
     steps:
       # The commit the patch was made from; the push rebases it onto the branch.
@@ -239,7 +233,7 @@ jobs:
       # bot-push action (core#1105) rebases onto whatever version-increment
       # pushed while this job ran, so a concurrent commit is not clobbered.
       - name: Commit and push the refreshed scripts and the moved pin
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: ${{ needs.family-sync.outputs.commit_message }}
@@ -247,4 +241,4 @@ jobs:
           add-paths: scripts/runlib.sh scripts/family-pins.sh scripts/cargo-build-cleanup.sh lamarck/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"

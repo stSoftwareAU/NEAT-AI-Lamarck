@@ -63,6 +63,12 @@ echo "WHAT: bot-push caller validator behaviour (Issue #252)..."
 echo "Validating that every workflow pushes through bot-push (Issue #252)..."
 ./scripts/check-bot-push-callers.sh
 
+echo "WHAT: bot push credential validator behaviour (Issue #383)..."
+python3 scripts/test-check-push-credentials.py
+
+echo "Validating that bot pushes use only the push App's token (Issue #383)..."
+python3 scripts/check-push-credentials.py
+
 echo "WHAT: family-sync workflow validator behaviour (Issues #234, #235)..."
 ./scripts/test-check-family-sync-workflow.sh
 

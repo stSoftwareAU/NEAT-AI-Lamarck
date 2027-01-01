@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Bot jobs push only with a short-lived GitHub App token (#383).** Auto
+  Format, Family Sync and Version Increment no longer read the shared
+  `ACTIONS_PUSH` token or fall back to `GITHUB_TOKEN`, and none of their jobs
+  can write with the repository's own token. Without the App's secrets a job
+  that has something to push fails. `scripts/check-push-credentials.py` enforces
+  this in CI.
 - **Known advisories get a tracking issue, and privileged jobs update the
   runner's packages first (#380, #381).** The weekly
   `cargo-advisory-tracking.yml` keeps one open issue per RustSec advisory and
