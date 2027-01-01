@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Known advisories get a tracking issue, and privileged jobs update the
+  runner's packages first (#380, #381).** The weekly
+  `cargo-advisory-tracking.yml` keeps one open issue per RustSec advisory and
+  crate in `Cargo.lock`, and closes it once the advisory no longer applies.
+  Auto Format's `commit` job and the security job now bring the Ubuntu
+  runner's packages up to their security fixes before they do anything else.
 - **The secret scan is now NEAT-AI-core's shared one (NEAT-AI-core#1116).**
   `gitleaks.yml` calls core's action, so the whole family runs one pinned
   gitleaks version (now 8.30.1) and Dependabot moves it. A scan that cannot see

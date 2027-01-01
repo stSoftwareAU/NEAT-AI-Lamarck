@@ -114,9 +114,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       # Commit and push through NEAT-AI-core's bot-push action (core#1105): the
       # App token -> ACTIONS_PUSH -> GITHUB_TOKEN chain and the push hardening
-      # live there, once, for the whole family. No repository script runs in it.
+      # live there, once, for the whole family. No repository script runs in it;
+      # the package step above runs one, and is given no credential.
       - name: Commit and push rustfmt / lock sync fixes
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
         with:
