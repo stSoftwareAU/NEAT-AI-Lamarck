@@ -22,7 +22,7 @@ PUBLIC = {name.lower() for name in (
     "NEAT-AI", "NEAT-AI-Backpropagation", "NEAT-AI-core", "NEAT-AI-Discovery",
     "NEAT-AI-Examples", "NEAT-AI-Explore", "NEAT-AI-Forests", "NEAT-AI-Lamarck",
     "NEAT-AI-Ockham", "NEAT-AI-Predict", "NEAT-AI-Rebase", "NEAT-AI-Refinery",
-    "NEAT-AI-scorer", "NEAT-AI-Snapshot",
+    "NEAT-AI-scorer", "NEAT-AI-Snapshot", "VibeCoder",
 )}
 RECORDS = ("CHANGELOG.md", "docs/archive/", "docs/evidence/")
 # `@owner/team` in CODEOWNERS is a team, not a repository.

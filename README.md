@@ -2531,6 +2531,12 @@ so detection waits for the next PR or the next cron — up to ~6 days.
 ecosystem, which activates GitHub's native advisory feed and closes that window;
 it complements the workflows above and replaces none of them.
 
+A Dependabot alert is seen only by maintainers, so
+`.github/workflows/cargo-advisory-tracking.yml` also keeps one open issue per
+advisory and crate: each week it updates the issue when a fix is published, and
+closes it once the advisory no longer applies. It is the same file across the
+family's Rust repositories.
+
 ```mermaid
 flowchart LR
     A["RustSec advisory published"] --> B["Dependabot alert — immediate"]
@@ -2624,7 +2630,11 @@ The scripts these workflows run (some of them fetched from NEAT-AI-core before
 anyone here has reviewed them) run in a job that can only read the repository and
 is given no secret. That job hands its change over as a patch artifact, and a
 second job, `commit`, calls the action, which applies only the parts of the patch
-under the paths the caller names and runs none of it. A head branch deleted mid-run is skipped, but an
+under the paths the caller names and runs none of it. In Auto Format that job
+first brings the runner's Ubuntu packages up to their security fixes with
+`.github/scripts/ensure-ubuntu-security-floors.sh`, which is given no credential. That
+script is stSoftwareAU/VibeCoder's, copied unchanged, and CODEOWNERS covers it
+like the workflows. A head branch deleted mid-run is skipped, but an
 unreachable origin fails the job. The commit is rebased onto whatever another
 bot job pushed in the meantime, never force-pushed.
 `scripts/check-bot-push-callers.sh` (run from `quality.sh` and CI) fails when a

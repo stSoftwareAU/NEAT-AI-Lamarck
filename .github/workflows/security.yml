@@ -34,6 +34,12 @@ jobs:
           # the GITHUB_TOKEN need not be written to .git/config (Issue #388).
           persist-credentials: false
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       # No sibling NEAT-AI-core checkout is needed: since Issue #235 neat-core
       # is a git-tag dependency on a core release, so `Cargo.lock` alone
       # resolves it and cargo-audit reads the advisory surface from there.
