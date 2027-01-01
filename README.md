@@ -2702,23 +2702,19 @@ To see whether both names are there, without reading any value:
 
 ```bash
 repo=stSoftwareAU/NEAT-AI-Lamarck
-gh api "repos/$repo/actions/secrets" --jq '.secrets[].name'
-gh api "repos/$repo/actions/organization-secrets" --jq '.secrets[].name'
+gh api "repos/$repo/actions/secrets" -q '.secrets[].name'
+gh api "repos/$repo/actions/organization-secrets" -q '.secrets[].name'
 ```
 
-Until both secrets are there, you can make the bot's change yourself. First copy
+Until both secrets are there, you can make the bot's change yourself: copy
 `scripts/runlib.sh`, `scripts/family-pins.sh` and
-`scripts/cargo-build-cleanup.sh` from NEAT-AI-core `Develop` if they differ. The
-version script only sees committed changes, so commit before you run it, then
-commit the bump. Use your pull request's base branch if it is not `Develop`.
+`scripts/cargo-build-cleanup.sh` from NEAT-AI-core `Develop` if they differ, run
+the commands below, and bump the patch version as
+[CONTRIBUTING › Version bumping](./CONTRIBUTING.md#version-bumping) describes.
 
 ```bash
 cargo fmt --all
 ./scripts/family-pins.sh
-git commit -am "chore: format and sync from NEAT-AI-core"
-git fetch origin Develop
-./scripts/auto-version.sh --base-ref origin/Develop --lockfile Cargo.lock \
-  lamarck/Cargo.toml lamarck/src lamarck/Cargo.toml Cargo.lock
 ```
 
 ### neat-core release pin
