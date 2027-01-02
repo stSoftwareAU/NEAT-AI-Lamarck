@@ -37,14 +37,12 @@ credential".
   lose their old rules, which required `ACTIONS_PUSH` and `contents: write`.
 - The `bot-push` pin moves from v0.50.0 to v0.51.10, the sibling's version. It
   gives git the token over a pipe instead of in git's arguments.
-- This branch carries most of the sync Family Sync would push (`runlib.sh`, the
-  `neat-core` and `neat-cli` pins from v0.51.1 to v0.51.10, a version bump),
-  because its own run has no App to push with.
-- `scripts/family-pins.sh` is left as on `Develop`. Semgrep 1.190.0 flags its
-  `local IFS='.'`, a line core's current copy still has, and the file must stay
-  byte-identical to core's. Until the App is set up, Family Sync on this pull
-  request finds that drift and fails at its push. The refresh only adds pins on
-  the `NEAT-AI` repository, which nothing here declares.
+- This branch carries the sync Family Sync would otherwise push (`runlib.sh`,
+  `family-pins.sh`, the `neat-core` and `neat-cli` pins from v0.51.1 to
+  v0.51.10, and a version bump), because its own run has no App to push with.
+  The three canonical scripts are byte-identical to NEAT-AI-core's `Develop`
+  copies. The `family-pins.sh` refresh adds support for pins on the `NEAT-AI`
+  repository, which nothing here declares.
 
 ### Undiscoverable Facts
 
@@ -83,6 +81,13 @@ flowchart LR
 - `actionlint` reports nothing on the four changed workflows.
 - `./quality.sh` passed on the head's code, including the build and tests
   against `neat-core` v0.51.10.
+- Family Sync's steps, replayed on the head: all three canonical scripts match,
+  `shellcheck` and both script test suites pass, and `family-pins.sh` moves no
+  pin. There is nothing for its `commit` job to push.
+- Semgrep 1.175.0, the version CI pins, run as `semgrep ci` with `p/default`:
+  0 findings. Semgrep 1.190.0 reports one, on the `local IFS='.'` line of
+  `family-pins.sh`. `Develop`'s copy has the same line, and the file must stay
+  byte-identical to NEAT-AI-core's, so it is not edited here.
 
 Not checked: a live App push, because the App is not set up yet.
 
