@@ -81,12 +81,7 @@ workflows_case "action pinned to a short SHA → fail" 1 auto-format.yml '
   { sub(/bot-push@[0-9a-f]+/, "bot-push@6cecdd3"); print }
 '
 
-# Rule 3: a caller that drops a secret silently degrades to GITHUB_TOKEN.
-workflows_case "caller drops push-pat → fail" 1 family-sync.yml '!/^[[:space:]]*push-pat:/'
-workflows_case "caller drops the App client id → fail" 1 auto-format.yml '!/^[[:space:]]*app-client-id:/'
-workflows_case "caller drops the App private key → fail" 1 version-increment.yml '!/^[[:space:]]*app-private-key:/'
-
-# Rule 4: a caller with no patch made its change in the job holding the token.
+# Rule 3: a caller with no patch made its change in the job holding the token.
 workflows_case "caller commits its own working tree → fail" 1 version-increment.yml '!/^[[:space:]]*patch-artifact:/'
 
 if [[ "$FAILS" -ne 0 ]]; then

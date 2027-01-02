@@ -2346,9 +2346,8 @@ The same job then runs `scripts/family-pins.sh`, which resolves core's newest
 released `v<major>.<minor>.<patch>` tag, rewrites the pin in
 `lamarck/Cargo.toml` when it is behind, and runs a scoped `cargo update` so
 `Cargo.lock` follows. A moved pin is **compiled and tested in this
-job**: a push made with the default `GITHUB_TOKEN` starts no new workflow run,
-so without that a breaking core release would land on the branch with CI already
-green. Everything that changed — refreshed scripts, moved pin, updated lockfile
+job**, so a breaking core release fails this job instead of reaching the
+branch. Everything that changed — refreshed scripts, moved pin, updated lockfile
 — travels in one commit, pushed onto the PR branch.
 
 ```mermaid
@@ -2621,10 +2620,12 @@ flowchart TD
 their changes back to the PR branch through NEAT-AI-core's
 [`bot-push`](https://github.com/stSoftwareAU/NEAT-AI-core/blob/Develop/.github/actions/bot-push/action.yml)
 action, pinned to a commit, which the whole family shares (NEAT-AI-core#1105).
-The action mints a repo-scoped
-App token, then commits the paths it is given and pushes with the App token → `ACTIONS_PUSH` → `GITHUB_TOKEN` fallback chain.
-It uses absolute `git`/`base64` paths, disables hooks, passes the token only
-as a per-command `extraheader` and masks its base64 form in the log.
+The action mints a GitHub App token for this repository, then commits the paths
+it is given and pushes with that token and no other (see
+[Bot push credential](#bot-push-credential)). It runs `git` from its absolute
+path and disables hooks. It gives `git` the token through a per-command
+credential helper over a pipe, so the token is never in `git`'s arguments, on
+disk or in the log.
 
 The scripts these workflows run (some of them fetched from NEAT-AI-core before
 anyone here has reviewed them) run in a job that can only read the repository and
@@ -2638,9 +2639,10 @@ like the workflows. A head branch deleted mid-run is skipped, but an
 unreachable origin fails the job. The commit is rebased onto whatever another
 bot job pushed in the meantime, never force-pushed.
 `scripts/check-bot-push-callers.sh` (run from `quality.sh` and CI) fails when a
-workflow grows its own push logic back, or calls the action unpinned, without a
-patch or without the push secrets. `scripts/test-check-bot-push-callers.sh`
-exercises each rule. The action's own tests live beside it in NEAT-AI-core.
+workflow grows its own push logic back, calls the action without pinning it to
+a 40-character commit SHA, or makes a call without a patch.
+`scripts/test-check-bot-push-callers.sh` exercises each rule. The action's own
+tests live beside it in NEAT-AI-core.
 
 ```mermaid
 sequenceDiagram
@@ -2650,12 +2652,69 @@ sequenceDiagram
     participant O as origin (PR head branch)
     W->>W: make changes, resolve commit message (no token in scope)
     W->>C: change.patch, commit SHA, commit message
-    C->>A: branch, commit-message, patch-artifact, add-paths, App secrets, ACTIONS_PUSH
-    A->>A: mint App token (if configured), else ACTIONS_PUSH, else GITHUB_TOKEN
+    C->>A: branch, commit-message, patch-artifact, add-paths, App secrets
+    A->>A: mint App token for this repository (none → fail, nothing pushed)
     A->>A: git apply (add-paths only) + commit
     A->>O: ls-remote (exit 2 → branch gone, skip — other → fail)
     A->>O: fetch, rebase onto origin/branch (conflict → abort, fail)
     A->>O: push HEAD:branch (never forced)
+```
+
+#### Bot push credential
+
+`auto-format.yml`, `family-sync.yml` and `version-increment.yml` push to pull
+request branches without anyone starting or approving them. Each calls
+NEAT-AI-core's shared `bot-push` action with the push App's client id and
+private key. The action mints a GitHub App token for each push, limited to this
+repository and to writing its contents. GitHub expires the token within the
+hour, so there is no token to renew. A push made with it starts the pull
+request's checks, which a push with `GITHUB_TOKEN` would not. No job in these
+workflows has a write scope.
+
+There is no second credential. When the App's secrets are missing, or GitHub
+refuses the token, a job with something to push fails and nothing is pushed.
+The exception is a run Dependabot started: GitHub withholds the secrets there,
+so the action leaves the change out with a warning and the job passes. A later
+pull request carries it.
+
+[`scripts/check-push-credentials.py`](./scripts/check-push-credentials.py) runs
+from `quality.sh` and CI, and
+[`scripts/test-check-push-credentials.py`](./scripts/test-check-push-credentials.py)
+tests it. It fails when:
+
+- a workflow or local composite action reads the shared `ACTIONS_PUSH` token,
+  or passes on secrets it does not name;
+- a `bot-push` step lacks the App inputs, allows a fallback token, can be
+  skipped by a step `if:` or has its failure hidden by `continue-on-error`;
+- a workflow that pushes has a job with a write scope;
+- one of these three workflows stops running on opened, synchronised or
+  reopened pull requests.
+
+An administrator sets this up once:
+
+1. Use a GitHub App with **Contents: read and write** and no other write
+   permission. Install it only on the repositories whose bot jobs use it.
+2. Store its client id and private key as the Actions secrets
+   `ACTIONS_PUSH_APP_CLIENT_ID` and `ACTIONS_PUSH_APP_PRIVATE_KEY`, available to
+   this repository.
+
+To see whether both names are there, without reading any value:
+
+```bash
+repo=stSoftwareAU/NEAT-AI-Lamarck
+gh api "repos/$repo/actions/secrets" -q '.secrets[].name'
+gh api "repos/$repo/actions/organization-secrets" -q '.secrets[].name'
+```
+
+Until both secrets are there, you can make the bot's change yourself: copy
+`scripts/runlib.sh`, `scripts/family-pins.sh` and
+`scripts/cargo-build-cleanup.sh` from NEAT-AI-core `Develop` if they differ, run
+the commands below, and bump the patch version as
+[CONTRIBUTING › Version bumping](./CONTRIBUTING.md#version-bumping) describes.
+
+```bash
+cargo fmt --all
+./scripts/family-pins.sh
 ```
 
 ### neat-core release pin

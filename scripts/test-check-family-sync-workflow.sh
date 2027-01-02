@@ -89,12 +89,8 @@ assert_exit "inline flow sequence milestone glob → pass" 0 "$CHECK" "$INLINE_M
 
 # Rule 4 — least privilege.
 WRITE_ALL="$TMP_DIR/write-all.yml"
-sed -E 's|^([[:space:]]*)contents: write$|\1permissions: write-all|' "$WORKFLOW" >"$WRITE_ALL"
+sed -E 's|^permissions:$|permissions: write-all|; /^  contents: read$/d' "$WORKFLOW" >"$WRITE_ALL"
 assert_exit "permissions: write-all → fail" 1 "$CHECK" "$WRITE_ALL"
-
-NO_WRITE="$TMP_DIR/no-write.yml"
-sed -E 's|^([[:space:]]*)contents: write$|\1contents: read|' "$WORKFLOW" >"$NO_WRITE"
-assert_exit "no contents: write → fail" 1 "$CHECK" "$NO_WRITE"
 
 # Rule 5 — the fork guard.
 NO_FORK_GUARD="$TMP_DIR/no-fork-guard.yml"
@@ -156,7 +152,7 @@ grep -v 'uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@' "$WORKFLOW" 
 assert_exit "nothing pushes to origin → fail" 1 "$CHECK" "$NO_PUSH"
 
 # Rule 12 — the push goes through the shared bot-push action (core#1105),
-# which rebases and owns the auth chain. A hand-rolled push that skips it —
+# which rebases and owns the push auth. A hand-rolled push that skips it —
 # guarded, so rule 11 alone would pass — must still fail.
 HAND_ROLLED="$TMP_DIR/hand-rolled-push.yml"
 awk '
@@ -207,8 +203,8 @@ sed -E 's|^([[:space:]]*add-paths: .*) lamarck/Cargo\.toml Cargo\.lock$|\1|' \
   "$WORKFLOW" >"$NO_PIN_STAGED"
 assert_exit "moved pin not staged → fail" 1 "$CHECK" "$NO_PIN_STAGED"
 
-# Rule 16 — a push made with the default GITHUB_TOKEN starts no new workflow
-# run, so a moved pin nothing compiles would merge with CI green.
+# Rule 16 — a moved pin is compiled and tested in this job, so a breaking core
+# release fails here instead of reaching the branch.
 NO_BUILD="$TMP_DIR/no-build.yml"
 grep -v '^[[:space:]]*cargo test' "$WORKFLOW" >"$NO_BUILD"
 assert_exit "moved pin never compiled → fail" 1 "$CHECK" "$NO_BUILD"

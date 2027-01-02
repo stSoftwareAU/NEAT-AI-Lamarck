@@ -3,7 +3,8 @@
 #
 # The workflow must:
 #   1. Run on `pull_request` events only.
-#   2. Declare minimal permissions (`contents: write`).
+#   2. Never grant `permissions: write-all`; check-push-credentials.py checks
+#      that no job can write.
 #   3. Invoke `scripts/auto-version.sh --base-ref` over every build input:
 #      `lamarck/src`, `lamarck/Cargo.toml` and `Cargo.lock` (Issue #235).
 #   4. Gate commit/push behind a change-detection output (idempotent).
@@ -13,9 +14,9 @@
 #      sub-issue PRs are bumped too (Issue #190).
 #   8. Diff against the PR's own base branch rather than a hardcoded
 #      `origin/Develop` (Issue #190).
-#   9. Push through NEAT-AI-core's `bot-push` action, which owns the App token
-#      -> ACTIONS_PUSH -> GITHUB_TOKEN chain (NEAT-AI-core#1105;
-#      `check-bot-push-callers.sh` validates its callers).
+#   9. Push through NEAT-AI-core's `bot-push` action, which owns the
+#      App-token push (NEAT-AI-core#1105; `check-bot-push-callers.sh` validates
+#      its callers and check-push-credentials.py the credential rules).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,11 +55,9 @@ else
 fi
 
 if grep -qE '^[[:space:]]*permissions:[[:space:]]*write-all' "$WORKFLOW"; then
-  fail "'permissions: write-all' grants more than this job needs (use contents: write)"
-elif grep -qE '^[[:space:]]*contents:[[:space:]]*write' "$WORKFLOW"; then
-  ok "minimal write permission (contents: write) present"
+  fail "'permissions: write-all' grants more than this job needs (contents: read is enough)"
 else
-  fail "no 'contents: write' permission — the job cannot push bumps"
+  ok "no write-all grant"
 fi
 
 # A moved family pin changes only the manifest and the lockfile, so a path left
@@ -132,9 +131,9 @@ else
 fi
 
 if grep -qE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*"?stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@[0-9a-f]{40}([[:space:]"]|$)' "$WORKFLOW"; then
-  ok "pushes through NEAT-AI-core's bot-push (App -> ACTIONS_PUSH -> GITHUB_TOKEN)"
+  ok "pushes through NEAT-AI-core's bot-push (App-token push)"
 else
-  fail "the push does not go through NEAT-AI-core's bot-push at a pinned commit — a hand-rolled push drifts from the shared auth chain and rebase (NEAT-AI-core#1105)"
+  fail "the push does not go through NEAT-AI-core's bot-push at a pinned commit — a hand-rolled push drifts from the shared auth and rebase (NEAT-AI-core#1105)"
 fi
 
 exit "$EXIT_CODE"

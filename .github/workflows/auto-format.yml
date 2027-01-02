@@ -38,8 +38,9 @@ jobs:
     name: Auto-format Code
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Skip forks — neither GITHUB_TOKEN nor ACTIONS_PUSH can push to a
-    # fork's branch. Formatting on fork PRs is the author's responsibility.
+    # Skip forks — GitHub withholds the push App's secrets from fork runs, and
+    # the App cannot push to a fork's branch. Formatting on fork PRs is the
+    # author's responsibility.
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     outputs:
       changed: ${{ steps.detect.outputs.changed }}
@@ -94,7 +95,7 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # Holds the push App's key, so it runs none of the scripts above: it takes
   # their patch, limited to `add-paths`, and commits it.
   commit:
     name: Commit the formatting
@@ -102,8 +103,9 @@ jobs:
     if: needs.auto-format.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Read only: the push uses the App token that bot-push mints (Issue #383).
     permissions:
-      contents: write
+      contents: read
 
     steps:
       # The commit the patch was made from; the push rebases it onto the branch.
@@ -120,12 +122,14 @@ jobs:
         shell: bash
         run: bash .github/scripts/ensure-ubuntu-security-floors.sh
 
-      # Commit and push through NEAT-AI-core's bot-push action (core#1105): the
-      # App token -> ACTIONS_PUSH -> GITHUB_TOKEN chain and the push hardening
-      # live there, once, for the whole family. No repository script runs in it;
-      # the package step above runs one, and is given no credential.
+      # Commit and push through NEAT-AI-core's bot-push action (core#1105), the
+      # family's one home for the push hardening. It pushes with a short-lived
+      # GitHub App token for this repository and nothing else; without it the
+      # job fails rather than pushing with another credential (Issue #383). No
+      # repository script runs in it; the package step above runs one, and is
+      # given no credential.
       - name: Commit and push rustfmt / lock sync fixes
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: ${{ needs.auto-format.outputs.commit_message }}
@@ -133,4 +137,4 @@ jobs:
           add-paths: "*.rs Cargo.lock"
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"

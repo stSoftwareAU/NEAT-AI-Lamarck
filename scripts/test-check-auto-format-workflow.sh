@@ -90,6 +90,11 @@ HAND_ROLLED="$TMP_DIR/hand-rolled-push.yml"
 sed -E 's|uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@.*|uses: ./.github/actions/my-own-push|' "$WORKFLOW" >"$HAND_ROLLED"
 assert_exit "push not through the bot-push action → fail" 1 "$CHECK" "$HAND_ROLLED"
 
+# A blanket write grant must fail.
+WRITE_ALL="$TMP_DIR/write-all.yml"
+sed -E 's|^permissions:$|permissions: write-all|; /^  contents: read$/d' "$WORKFLOW" >"$WRITE_ALL"
+assert_exit "permissions: write-all → fail" 1 "$CHECK" "$WRITE_ALL"
+
 # Unreadable path is an error, not a pass.
 assert_exit "missing workflow file → error" 2 "$CHECK" "$TMP_DIR/absent.yml"
 

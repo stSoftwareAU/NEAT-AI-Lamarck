@@ -183,6 +183,12 @@ jobs:
       - name: Validate that every workflow pushes through bot-push (Issue #252)
         run: ./scripts/check-bot-push-callers.sh
 
+      - name: WHAT — bot push credential validator behaviour (Issue #383)
+        run: python3 scripts/test-check-push-credentials.py
+
+      - name: Validate that bot pushes use only the push App's token (Issue #383)
+        run: python3 scripts/check-push-credentials.py
+
       - name: WHAT — family-sync workflow validator behaviour (Issues #234, #235)
         run: ./scripts/test-check-family-sync-workflow.sh
 

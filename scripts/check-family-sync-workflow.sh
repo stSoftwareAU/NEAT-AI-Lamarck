@@ -13,7 +13,8 @@
 #       changes, not when this PR touches scripts/.
 #    3. Include a `milestone/<slug>` glob in the branch filter, so milestone
 #       sub-issue PRs are synced too.
-#    4. Declare `contents: write` and not `permissions: write-all`.
+#    4. Never grant `permissions: write-all`; check-push-credentials.py checks
+#       that no job can write.
 #    5. Refuse to push onto a fork's PR branch.
 #    6. Disable checkout credential persistence.
 #    7. Pin every `uses:` to a 40-character commit SHA.
@@ -23,18 +24,17 @@
 #   10. Compare byte-for-byte (`cmp`) rather than by mtime or by grep.
 #   11. Gate commit/push behind a change-detection output (idempotent).
 #   12. Push through NEAT-AI-core's `bot-push` action (NEAT-AI-core#1105),
-#       which rebases before pushing and owns the App token -> ACTIONS_PUSH ->
-#       GITHUB_TOKEN chain. `check-bot-push-callers.sh` validates that this
-#       caller passes it the secrets.
+#       which rebases before pushing and owns the App-token push.
+#       `check-bot-push-callers.sh` validates this caller and
+#       check-push-credentials.py the credential rules.
 #   13. Use strict bash (`set -euo pipefail`).
 #   14. Run `scripts/family-pins.sh`, so the neat-core pin moves to core's
 #       latest release before the push.
 #   15. Stage `lamarck/Cargo.toml` and `Cargo.lock`, so a moved pin actually
 #       reaches the PR branch — and, through the paths `version-increment.yml`
 #       gates on, carries a crate version bump with it.
-#   16. Compile and test a moved pin in this job: a push made with the default
-#       GITHUB_TOKEN starts no new workflow run, so a breaking core release
-#       would otherwise land on the branch with nothing having built it.
+#   16. Compile and test a moved pin in this job, so a breaking core release
+#       fails here instead of reaching the branch.
 #   17. Give the refreshed-script gate step a CANONICAL_PATHS fallback equal to
 #       the job's own list, so the step still checks both scripts when it is
 #       replayed outside the job's `env:` (as a local pre-push check does).
@@ -116,11 +116,9 @@ fi
 
 # 4. Least privilege.
 if has '^[[:space:]]*permissions:[[:space:]]*write-all'; then
-  fail "'permissions: write-all' grants more than this job needs (use contents: write)"
-elif has '^[[:space:]]*contents:[[:space:]]*write'; then
-  ok "minimal write permission (contents: write) present"
+  fail "'permissions: write-all' grants more than this job needs (contents: read is enough)"
 else
-  fail "no 'contents: write' permission — the job cannot push the refreshed copy"
+  ok "no write-all grant"
 fi
 
 # 5. Fork guard.
@@ -236,11 +234,11 @@ else
 fi
 
 # 12. The push goes through the shared action, which rebases first and owns
-# the auth chain — a hand-rolled push here would be a second copy.
+# the push auth — a hand-rolled push here would be a second copy.
 if has '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*"?stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@[0-9a-f]{40}([[:space:]"]|$)'; then
-  ok "pushes through NEAT-AI-core's bot-push (rebase + App -> ACTIONS_PUSH -> GITHUB_TOKEN)"
+  ok "pushes through NEAT-AI-core's bot-push (rebase + App-token push)"
 else
-  fail "the push does not go through NEAT-AI-core's bot-push at a pinned commit — a hand-rolled push drifts from the shared rebase and auth chain"
+  fail "the push does not go through NEAT-AI-core's bot-push at a pinned commit — a hand-rolled push drifts from the shared rebase and auth"
 fi
 
 # 13. Strict bash.
@@ -298,10 +296,10 @@ else
   fail "the commit does not stage lamarck/Cargo.toml and Cargo.lock — a moved pin would be discarded with the runner, and version-increment.yml would never see the bump"
 fi
 
-# 16. A moved pin must be compiled and tested *in the step that moves it*: a
-# push made with the default GITHUB_TOKEN starts no new workflow run, so
-# nothing else in this run would ever build it. A `cargo build` parked in some
-# unrelated always-run step would not: it would run before the move.
+# 16. A moved pin must be compiled and tested *in the step that moves it*, so a
+# breaking core release fails here instead of reaching the branch. A
+# `cargo build` parked in some unrelated always-run step would not do: it would
+# run before the move.
 pin_step_builds() {
   awk '
     /^[[:space:]]*-[[:space:]]*name:/ {
@@ -322,7 +320,7 @@ build_verdicts="$(pin_step_builds)"
 if [[ -z "$build_verdicts" ]]; then
   fail "no step moves the pin — nothing to build (see the family-pins.sh rule above)"
 elif grep -q 'unbuilt' <<<"$build_verdicts"; then
-  fail "the step that moves the pin does not build it — a breaking neat-core release would land on the branch with CI already green"
+  fail "the step that moves the pin does not build it — a breaking neat-core release would land on the branch before anything had built it"
 else
   ok "the step that moves the pin compiles and tests it"
 fi

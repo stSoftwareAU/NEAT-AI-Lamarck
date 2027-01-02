@@ -21,8 +21,10 @@
 # NEAT-AI-core, so it runs in a job that can only read the repository and is
 # given no secret. The `commit` job commits the resulting patch.
 #
-# Pushes through NEAT-AI-core's shared `bot-push` action (NEAT-AI-core#1105):
-# App token → ACTIONS_PUSH → GITHUB_TOKEN, rebased onto concurrent bot pushes.
+# Pushes through NEAT-AI-core's shared `bot-push` action (NEAT-AI-core#1105),
+# rebased onto concurrent bot pushes. It pushes with a short-lived GitHub App
+# token for this repository and nothing else; without it the job fails rather
+# than pushing with another credential (Issue #383).
 name: Version Increment
 
 on:
@@ -113,7 +115,7 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # Holds the push App's key, so it runs none of the scripts above: it takes
   # their patch, limited to `add-paths`, and commits it.
   commit:
     name: Commit the version bump
@@ -121,8 +123,9 @@ jobs:
     if: needs.version-increment.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Read only: the push uses the App token that bot-push mints (Issue #383).
     permissions:
-      contents: write
+      contents: read
 
     steps:
       # The commit the patch was made from; the push rebases it onto the branch.
@@ -133,9 +136,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Push auth and hardening live in NEAT-AI-core's bot-push action.
+      # Push auth and hardening live in NEAT-AI-core's bot-push action. It pushes
+      # with a short-lived GitHub App token for this repository and nothing else;
+      # without it the job fails rather than pushing with another credential
+      # (Issue #383).
       - name: Commit and push version bump
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: auto-increment versions for changed projects"
@@ -143,4 +149,4 @@ jobs:
           add-paths: lamarck/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"
