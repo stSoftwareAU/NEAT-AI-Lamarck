@@ -37,9 +37,14 @@ credential".
   lose their old rules, which required `ACTIONS_PUSH` and `contents: write`.
 - The `bot-push` pin moves from v0.50.0 to v0.51.10, the sibling's version. It
   gives git the token over a pipe instead of in git's arguments.
-- This branch carries the sync Family Sync would push (two canonical scripts,
-  the `neat-core` and `neat-cli` pins from v0.51.1 to v0.51.10, a version bump),
+- This branch carries most of the sync Family Sync would push (`runlib.sh`, the
+  `neat-core` and `neat-cli` pins from v0.51.1 to v0.51.10, a version bump),
   because its own run has no App to push with.
+- `scripts/family-pins.sh` is left as on `Develop`. Semgrep 1.190.0 flags its
+  `local IFS='.'`, a line core's current copy still has, and the file must stay
+  byte-identical to core's. Until the App is set up, Family Sync on this pull
+  request finds that drift and fails at its push. The refresh only adds pins on
+  the `NEAT-AI` repository, which nothing here declares.
 
 ### Undiscoverable Facts
 
